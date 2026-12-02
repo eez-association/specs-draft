@@ -12,6 +12,9 @@ root. Paths that start with `core@<commit>:` are inside `eez-core-protocol` at t
 `rollupX` does not initialize its EEZ Core submodule in the checked tree, so its contract
 behavior was read from `core@855fe06` directly.
 
+[Section A.6.1](#a61-native-format-alignment) updates the native-transaction comparison for
+Rollup0 at `3eb4c25f` and RollupX at `ff7a5cdc`. The other findings retain the October baselines above.
+
 Cosmetic differences, such as internal type names, are omitted unless they change behavior.
 Chapter and section numbers refer to the Rollup0 specification.
 
@@ -23,7 +26,7 @@ A check mark (✓) means the implementation conforms to the specification on tha
 |---|---|---|---|
 | EEZ Core version | One pinned version (Appendix D) | `9735f53` | `855fe06`; ABI and digest incompatible with `9735f53` |
 | `EEZL2` predeploy | Fixed bytecode at `0xee50…0000`; hardfork to change (3.2) | Immutable at `0x4200…0007` | Upgradeable proxy at `0x4B27…402C` |
-| Inbound transaction | Unsigned type `0x45` with `version`, `sourceHash`, `gasLimit`; no nonce (3.3, F) | Unsigned type `0x76`, nonce, no `sourceHash` | Same as `eez-rollup0` |
+| Inbound transaction | Unsigned six-field type `0x45` with `sourceHash` and `gasLimit`; no version or nonce (3.3, F) | Unsigned type `0x76`, nonce, no `sourceHash` | Same as `eez-rollup0` |
 | `SYSTEM_ADDRESS` | `0xffff…fffe` | `0xeeee…0076` | `0xeeee…0076` |
 | Inbound gas limit | `min(remaining, 16,777,216)` | Fixed 2,000,000 | ✓ (implicit, not encoded) |
 | Inbound value credit, zero fee | Required | ✓ | ✓ (sum over the whole table) |
@@ -160,10 +163,11 @@ non-zero-gas ordinary transaction.
 ## A.6 Inbound Protocol Transactions
 
 **Specification.** Section 3.3 and Appendix F define an unsigned type-`0x45` transaction with
-payload `rlp([version, chainId, sourceHash, gasLimit, to, value, input])`, sent from
-`SYSTEM_ADDRESS` to `EEZL2`. It has no nonce, no fee, and a `sourceHash` that binds the settlement
-context and manifest index. A failed outer call invalidates the candidate. `EEZL2`'s balance must be
-unchanged by each protocol transaction.
+payload `rlp([chainId, sourceHash, gasLimit, to, value, input])`, sent from `SYSTEM_ADDRESS`
+to `EEZL2`. It has no version, nonce or fee. Its `SOURCE_ENTRY_V1` source hash binds the L2 chain
+ID, intended L1 parent hash and original native execution-group index; candidate authorization
+separately binds the remaining settlement context and call contents. A failed outer call invalidates
+the candidate. `EEZL2`'s balance must be unchanged by each protocol transaction.
 
 Both implementations replaced the signed development-key transaction described in Rollup0
 Appendix E.3 with a native unsigned transaction (`docs/native-system-transactions.md` in
@@ -180,7 +184,7 @@ Appendix E.3 with a native unsigned transaction (`docs/native-system-transaction
 | Status-0 receipt | Block execution accepts it; only the signer and composer reject it | Same |
 | `EEZL2` balance neutrality | Not checked | Not checked; `855fe06` treats `msg.value` as pooled funding |
 | EIP-4788 call before execution | Runs | ✓ Skipped |
-| RPC object | No `version`, `sourceHash`, or `yParity`; real nonce; `gas` = 2M | Same, but `gas` reports the cap, not the applied budget |
+| RPC object | No `sourceHash` or `yParity`; real nonce; `gas` = 2M | Same, but `gas` reports the cap, not the applied budget |
 | Pool and gossip | ✓ Type cannot enter the pool | ✓ Same, plus rejected by the payload builder and by the EVM for non-native senders |
 
 **`rollupX` block-start burn.** `rollupX` zeroes the balances of `EEZL2` and `SYSTEM_ADDRESS` as a
@@ -200,6 +204,67 @@ only `entries[0]`. Both signers narrow this to one entry and no static entries
 (`crates/eez-proof-signer/src/settlement/inbound.rs:95-104` in `eez-rollup0`, `:122-131` in
 `rollupX`). `eez-rollup0` also requires a flat entry. `rollupX` allows nested
 `expectedOutgoingCalls`, which are Ethereum-to-Rollup0-to-Ethereum callbacks beyond V1.
+
+### A.6.1 Native Format Alignment
+
+This section compares the shared envelope and source-identity rules against:
+
+- Rollup0 [`3eb4c25f`](https://github.com/eez-association/eez-rollup0/tree/3eb4c25f9fc43cac07946978e25a9ca133816411),
+  checked on 2026-12-02, including the native format introduced by
+  [PR #235](https://github.com/eez-association/eez-rollup0/pull/235).
+- RollupX
+  [`ff7a5cdc`](https://github.com/eez-association/eez-rollupX/blob/ff7a5cdc81ce02ad30c6c267c4554de77cecb753/docs/proposals/native-system-transactions.md),
+  retaining the comparison made on 2026-11-10.
+
+Both use Appendix F's versionless six-field type-`0x45` envelope and `SOURCE_ENTRY_V1` formula.
+They use the reserved sender, no native nonce increment, zero fees, an encoded remaining-block-gas
+budget capped at `16,777,216`, and Ethereum RPC placeholders without a `version` field. The old
+signed-legacy description in Rollup0 Appendix E.3 does not describe these revisions.
+
+This alignment selects the common transaction representation and identity only. The following
+execution and deployment differences remain; shared bytes do not establish full conformance:
+
+| Rule | Rollup0 specification | Rollup0 implementation | RollupX |
+|---|---|---|---|
+| EEZL2 predeploy | `0xee50000000000000000000000000000000000000` | `0x4200000000000000000000000000000000000007` | `0x4B2760F84B83d6b3829E30A7573B0172B6d6402C` |
+| Action profile | One successful inbound action per trigger | Inbound and outbound `[load, user]` groups; single-call profile | Broader grouped roots, nested callbacks and static lookups |
+| Native value | Exact inbound action value | Inbound envelope value equals `entries[0].incomingCalls[0].value`. Outbound loads have zero value. | Checked incoming-value sum across the complete table, including callbacks |
+| Protocol balances | Per-inbound EEZL2 balance neutrality; residual SYSTEM funds retained | Residual SYSTEM and EEZL2 funds retained | Both balances cleared after complete groups and at block finalization |
+| Failed inbound action | Verified terminal L1 failed lookup, no L2 transaction | Unsupported by the settlement profile | Nonapplying inbound roots emit no standalone delivery within the broader group profile |
+| Additional native type | No HistoryUpdate transaction | No HistoryUpdate transaction | Optional history type `0x46` |
+
+**Group framing and checkpoints.** Composer, block execution and prover
+checkpoint selection share the [native group rules](https://github.com/eez-association/eez-rollup0/blob/3eb4c25f9fc43cac07946978e25a9ca133816411/crates/eez-primitives/src/groups.rs).
+An outbound `[load, user]` group ends at its user transaction; an inbound `[delivery]` group ends
+at the delivery. Ordinary transactions outside a load/user pair add no effect checkpoint or source
+index. Thus `[delivery, ordinary]` selects transaction position `0`, and
+`[load, user, ordinary]` selects position `1`. The rules reject unsupported native destinations or
+selectors, a load followed by another native transaction, and a block ending with an unpaired
+load. Group framing is independent of receipt success; settlement still checks the effects and
+authorized value. Derivation selects only entries applied on L1 while preserving their group
+indices from the complete original candidate, as Appendix F requires.
+
+**Admission under a reduced gas budget.** When the native budget is below the cap, Composer
+first executes the transaction at the full cap without committing it. If that execution reverts
+or halts, Composer rejects the transaction. This fixes the retry behavior reported in
+[issue #259](https://github.com/eez-association/eez-rollup0/issues/259).
+[Rollup0 PR #268](https://github.com/eez-association/eez-rollup0/pull/268)
+
+If the full-cap execution succeeds, a reduced budget that prevents execution or changes the
+result or pending state is classified as `Capacity`. Composer defers the group when the block
+already has an accepted prefix and evicts a group that cannot fit an empty block. The encoded
+budget is `min(16,777,216, blockGasLimit - precedingCumulativeGasUsed)`.
+[Composer admission logic](https://github.com/eez-association/eez-rollup0/blob/3eb4c25f9fc43cac07946978e25a9ca133816411/crates/eez-composer/src/local/build.rs#L293-L344)
+
+**Supported L2 forks.** The node and stateless signer reject chain configurations with an
+Amsterdam or Bogota activation, including a future activation. Native budgets and prefix
+commitments currently rely on receipt cumulative gas; the implementation does not yet support
+later block-gas accounting. This [implementation restriction](https://github.com/eez-association/eez-rollup0/blob/3eb4c25f9fc43cac07946978e25a9ca133816411/crates/eez-primitives/src/lib.rs#L18-L28)
+remains a difference from Chapter 3.1's Ethereum-aligned fork schedule. It does not restrict L1
+observation or simulation.
+
+The candidate, DA and settlement-authorization rules remain separate from `sourceHash`. Neither
+the common source formula nor its conformance vector establishes those wider rules.
 
 ## A.7 Action Profile and Failed Actions
 
