@@ -55,6 +55,14 @@ The EEZ version of Gnosis Chain continues from a designated canonical block of t
 Chain. It does not start from an empty state. The fork configuration identifies that block by
 number and hash and defines the first block governed by this specification.
 
+The first EEZ-era block uses the Ethereum slot timestamp `S0` from the fork configuration, not
+`parent.timestamp + 2`. It is a Sync position. Later blocks follow Rollup0's timestamp rule.
+Block positions count from the first EEZ-era block, not from genesis block `0`: block `n` is a
+Sync position when `n - N` is a multiple of 6, where `N` is the first EEZ-era block number.
+
+Gnosis Chain installs the `EEZL2` predeploy in the first EEZ-era block, not at genesis, with the
+values from the fork configuration.
+
 Gnosis Chain keeps xDAI as its native currency. The fork preserves the existing account state,
 including all native xDAI balances. Rollup0's empty native-balance genesis rule does not apply.
 
@@ -107,8 +115,8 @@ independent of Gnosis Chain's pre-fork blob schedule.
     delivery and withdrawal cannot launch until these rules and contracts are complete.
 
 !!! note "FORK PARAMETERS"
-    The exact Gnosis Chain fork block and first EEZ-era block are selected in the final network
-    configuration.
+    The exact Gnosis Chain fork block, first EEZ-era block, `S0`, and `EEZL2` predeploy values are
+    selected in the final network configuration.
 
 ## Block authorization
 
