@@ -1,0 +1,561 @@
+;;; Claim contract for Gnosis validators with 0x00 (BLS) withdrawal credentials.
+;;;
+;;; At the EEZ fork every validator is exited. A validator whose withdrawal
+;;; credentials are 0x00 has no execution address, so its balance is paid to this
+;;; contract and recorded here. The owner releases it with the message that the
+;;; beacon chain would have accepted to set a withdrawal address: a
+;;; BLSToExecutionChange signed with the BLS withdrawal key, under the Gnosis
+;;; Beacon Chain domain. Existing staking tools produce it. Anyone may submit
+;;; it; the funds go to the address the owner signed for.
+;;;
+;;; SYSTEM ENTRY (caller == SYSTEM_ADDR)
+;;;   calldata: n records of 96 bytes
+;;;     [ 0: 32] validator index
+;;;     [32: 64] withdrawal credentials (0x00 ++ sha256(pubkey)[1:])
+;;;     [64: 96] amount, in base units of TOKEN
+;;;   The amount is added to the record, the credentials are overwritten.
+;;;
+;;; CLAIM ENTRY (any other caller), calldata of exactly 448 bytes
+;;;     [  0: 32] validator index (< 2^64)
+;;;     [ 32: 64] recipient address (to_execution_address)
+;;;     [ 64:192] BLS withdrawal public key, G1 point in EIP-2537 encoding (x, y)
+;;;     [192:448] signature, G2 point in EIP-2537 encoding (x.c0, x.c1, y.c0, y.c1)
+;;;   Transfers the recorded amount of TOKEN to the recipient, clears the record
+;;;   and logs Claim(uint64 indexed validatorIndex, address indexed recipient,
+;;;   uint256 amount). Reverts with empty data on any failure.
+;;;
+;;; STORAGE
+;;;   slot 2*index     withdrawal credentials
+;;;   slot 2*index + 1 amount still owed (zero once claimed)
+;;;
+;;; The contract only moves tokens it already holds. Funding it (for example by
+;;; calling claimWithdrawal(thisContract) on the deposit contract) is permissionless
+;;; and outside this code.
+
+#pragma target "prague"
+
+;;; -----------------------------------------------------------------------------
+;;; PARAMETERS ------------------------------------------------------------------
+;;; -----------------------------------------------------------------------------
+
+#define SYSTEM_ADDR = address(0xffffFFFfFFffffffffffffffFfFFFfffFFFfFFfE)
+
+;;; GNO on Gnosis Chain.
+#define TOKEN = address(0x9C58BAcC331c9aa871AFD802DB6379a98e80CEdb)
+
+;;; compute_domain(DOMAIN_BLS_TO_EXECUTION_CHANGE, GENESIS_FORK_VERSION, genesis_validators_root)
+;;; for the Gnosis Beacon Chain (fork version 0x00000064, genesis validators root 0xf5dcb556...).
+#define DOMAIN = 0x0a000000bc9a6864061a36279ebe161b8b7a57068b17d09da25617d87cbfd3cf
+
+;;; -----------------------------------------------------------------------------
+;;; CONSTANTS -------------------------------------------------------------------
+;;; -----------------------------------------------------------------------------
+
+#define RECORD_SIZE = 96
+#define CLAIM_SIZE = 448
+
+;;; Precompiles.
+#define SHA256 = 0x02
+#define MODEXP = 0x05
+#define BLS_G2ADD = 0x0d
+#define BLS_PAIRING = 0x0f
+#define BLS_MAP_FP2_TO_G2 = 0x11
+
+;;; (p - 1) / 2 for the BLS12-381 base field, split as (high 16 bytes, low 32 bytes).
+;;; A compressed point carries the sign flag when y is greater than this.
+#define HALF_P_HI = 0x0d0088f51cbff34d258dd3db21a5d66b
+#define HALF_P_LO = 0xb23ba5c279c2895fb39869507b587b120f55ffff58a9ffffdcff7fffffffd555
+
+#define CLAIM_TOPIC = keccak256("Claim(uint64,address,uint256)")
+
+;;; Memory map of the claim entry. Nothing below is written before it is used
+;;; unless noted, so untouched ranges are zero.
+#define mPubkey = 0x000     ; 48-byte compressed public key, then 16 zero bytes
+#define mA = 0x040          ; SSZ scratch: left sibling
+#define mB = 0x060          ; SSZ scratch: right sibling
+#define mMsgPrime = 0x100   ; expand_message_xmd: Z_pad(64) ++ msg(32) ++ tail(47)
+#define mMsg = 0x140
+#define mMsgTail = 0x160
+#define mB0 = 0x1c0         ; b_0
+#define mRound = 0x200      ; (b_0 ^ b_{i-1})(32) ++ i(1) ++ DST_prime(44)
+#define mUniform = 0x280    ; b_1 .. b_8, 256 bytes
+#define mModexp = 0x400     ; MODEXP input: sizes(96) ++ base(64) ++ exp(1) ++ modulus(64)
+#define mFields = 0x500     ; four reduced field elements, 64 bytes each
+#define mMapped = 0x600     ; two mapped G2 points, 256 bytes each
+#define mPairing = 0x900    ; pubkey(128) ++ H(m)(256) ++ -G1(128) ++ signature(256)
+
+#define msgPrimeSize = 143
+#define roundSize = 77
+#define modexpSize = 225
+
+;;; mem[out:out+32] = sha256(mem[in:in+size]). A failed precompile call must not
+;;; go unnoticed: the output range would keep its previous contents.
+#define %sha256(in, size, out) {
+    push 32                 ; [32]
+    push $out               ; [out, 32]
+    push $size              ; [size, out, 32]
+    push $in                ; [in, size, out, 32]
+    push SHA256             ; [addr, in, size, out, 32]
+    gas                     ; [gas, addr, in, size, out, 32]
+    staticcall              ; [ok]
+    iszero                  ; [!ok]
+    push @revert            ; [revert, !ok]
+    jumpi                   ; []
+}
+
+;;; Calls a precompile and reverts if it fails.
+#define %precompile(addr, in, insize, out, outsize) {
+    push $outsize
+    push $out
+    push $insize
+    push $in
+    push $addr
+    gas
+    staticcall              ; [ok]
+    iszero                  ; [!ok]
+    push @revert            ; [revert, !ok]
+    jumpi                   ; []
+}
+
+;;; Stores the low byte of the top stack item at `offset`, then shifts it out.
+#define %put_le_byte(offset) {
+    dup1                    ; [v, v]
+    push $offset            ; [offset, v, v]
+    mstore8                 ; [v]
+    push 8                  ; [8, v]
+    shr                     ; [v >> 8]
+}
+
+;;; -----------------------------------------------------------------------------
+;;; PROGRAM START ---------------------------------------------------------------
+;;; -----------------------------------------------------------------------------
+
+    ;; No entry accepts native value.
+    callvalue               ; [value]
+    jumpi @revert           ; []
+
+    caller                  ; [caller]
+    push SYSTEM_ADDR        ; [sysaddr, caller]
+    eq                      ; [sysaddr == caller]
+    jumpi @system           ; []
+
+;;; -----------------------------------------------------------------------------
+;;; CLAIM ENTRY -----------------------------------------------------------------
+;;; -----------------------------------------------------------------------------
+
+    push CLAIM_SIZE         ; [CLAIM_SIZE]
+    calldatasize            ; [size, CLAIM_SIZE]
+    sub                     ; [size - CLAIM_SIZE]
+    jumpi @revert           ; []
+
+    ;; Validator index, must fit a uint64.
+    push 0                  ; [0]
+    calldataload            ; [idx]
+    dup1                    ; [idx, idx]
+    push 64                 ; [64, idx, idx]
+    shr                     ; [idx >> 64, idx]
+    jumpi @revert           ; [idx]
+
+    ;; Recipient, must fit an address.
+    push 32                 ; [32, idx]
+    calldataload            ; [to, idx]
+    dup1                    ; [to, to, idx]
+    push 160                ; [160, to, to, idx]
+    shr                     ; [to >> 160, to, idx]
+    jumpi @revert           ; [to, idx]
+
+    ;; Amount owed. Zero means no record, or already claimed.
+    dup2                    ; [idx, to, idx]
+    push 1                  ; [1, idx, to, idx]
+    shl                     ; [2*idx, to, idx]
+    push 1                  ; [1, 2*idx, to, idx]
+    add                     ; [amountSlot, to, idx]
+    sload                   ; [amount, to, idx]
+    dup1                    ; [amount, amount, to, idx]
+    iszero                  ; [amount == 0, amount, to, idx]
+    jumpi @revert           ; [amount, to, idx]
+
+    ;; ---- Compress the public key ------------------------------------------
+    ;; The 48-byte encoding is x with two flag bits in its top byte: 0x80
+    ;; (compressed) and 0x20 when y > (p - 1) / 2. Malformed coordinates are not
+    ;; rejected here; the pairing precompile rejects them below.
+    push 64                 ; [64, amount, to, idx]
+    calldataload            ; [xhi, amount, to, idx]
+    push 96
+    calldataload            ; [xlo, xhi, amount, to, idx]
+    push 128
+    calldataload            ; [yhi, xlo, xhi, amount, to, idx]
+    push 160
+    calldataload            ; [ylo, yhi, xlo, xhi, amount, to, idx]
+
+    ;; The point at infinity is not a public key: any signature at infinity
+    ;; would verify against it.
+    dup4                    ; [xhi, ylo, yhi, xlo, xhi, ..]
+    dup4                    ; [xlo, xhi, ylo, yhi, xlo, xhi, ..]
+    or                      ; [x, ylo, yhi, xlo, xhi, ..]
+    dup3                    ; [yhi, x, ylo, yhi, xlo, xhi, ..]
+    or                      ; [x|yhi, ylo, yhi, xlo, xhi, ..]
+    dup2                    ; [ylo, x|yhi, ylo, yhi, xlo, xhi, ..]
+    or                      ; [x|y, ylo, yhi, xlo, xhi, ..]
+    iszero                  ; [x|y == 0, ylo, yhi, xlo, xhi, ..]
+    jumpi @revert           ; [ylo, yhi, xlo, xhi, amount, to, idx]
+
+    ;; sign = yhi > HALF_P_HI || (yhi == HALF_P_HI && ylo > HALF_P_LO)
+    push HALF_P_LO          ; [HALF_LO, ylo, yhi, xlo, xhi, ..]
+    swap1                   ; [ylo, HALF_LO, yhi, xlo, xhi, ..]
+    gt                      ; [ylo > HALF_LO, yhi, xlo, xhi, ..]
+    dup2                    ; [yhi, ylo > HALF_LO, yhi, xlo, xhi, ..]
+    push HALF_P_HI          ; [HALF_HI, yhi, ylo > HALF_LO, yhi, xlo, xhi, ..]
+    eq                      ; [yhi == HALF_HI, ylo > HALF_LO, yhi, xlo, xhi, ..]
+    and                     ; [lowWins, yhi, xlo, xhi, ..]
+    swap1                   ; [yhi, lowWins, xlo, xhi, ..]
+    push HALF_P_HI          ; [HALF_HI, yhi, lowWins, xlo, xhi, ..]
+    swap1                   ; [yhi, HALF_HI, lowWins, xlo, xhi, ..]
+    gt                      ; [yhi > HALF_HI, lowWins, xlo, xhi, ..]
+    or                      ; [sign, xlo, xhi, amount, to, idx]
+
+    ;; flags = (0x80 | sign * 0x20) << 248 = (4 | sign) << 253
+    push 4                  ; [4, sign, xlo, xhi, ..]
+    or                      ; [4 | sign, xlo, xhi, ..]
+    push 253                ; [253, 4 | sign, xlo, xhi, ..]
+    shl                     ; [flags, xlo, xhi, amount, to, idx]
+
+    ;; mem[0:16] = low 16 bytes of xhi, with the flags; mem[16:48] = xlo.
+    swap2                   ; [xhi, xlo, flags, ..]
+    push 128                ; [128, xhi, xlo, flags, ..]
+    shl                     ; [xhi << 128, xlo, flags, ..]
+    swap1                   ; [xlo, xhi << 128, flags, ..]
+    swap2                   ; [flags, xhi << 128, xlo, ..]
+    or                      ; [word, xlo, amount, to, idx]
+    push mPubkey            ; [0, word, xlo, ..]
+    mstore                  ; [xlo, amount, to, idx]
+    push mPubkey + 16       ; [16, xlo, ..]
+    mstore                  ; [amount, to, idx]
+
+    ;; ---- Check the withdrawal credentials ---------------------------------
+    ;; credentials = 0x00 ++ sha256(compressed pubkey)[1:]
+    %sha256(mPubkey, 48, mA)
+    push mA                 ; [mA, amount, to, idx]
+    mload                   ; [hash, amount, to, idx]
+    push (1 << 248) - 1     ; [mask, hash, ..]
+    and                     ; [credentials, amount, to, idx]
+    dup4                    ; [idx, credentials, amount, to, idx]
+    push 1                  ; [1, idx, credentials, ..]
+    shl                     ; [credentialsSlot, credentials, ..]
+    sload                   ; [recorded, credentials, amount, to, idx]
+    sub                     ; [recorded - credentials, amount, to, idx]
+    jumpi @revert           ; [amount, to, idx]
+
+    ;; ---- Signing root of the BLSToExecutionChange --------------------------
+    ;; hash_tree_root(BLSToExecutionChange) over four leaves:
+    ;;   leaf0 = uint64 index, little-endian      leaf1 = hash_tree_root(Bytes48 pubkey)
+    ;;   leaf2 = 20-byte address, left-aligned    leaf3 = 0
+    ;; signing root = sha256(object root ++ DOMAIN)
+
+    ;; leaf1: mem[0:64] already is the two chunks of the public key.
+    %sha256(mPubkey, 64, mB)
+
+    ;; leaf0
+    push 0                  ; [0, amount, to, idx]
+    push mA                 ; [mA, 0, ..]
+    mstore                  ; [amount, to, idx]
+    dup3                    ; [idx, amount, to, idx]
+    %put_le_byte(mA)
+    %put_le_byte(mA + 1)
+    %put_le_byte(mA + 2)
+    %put_le_byte(mA + 3)
+    %put_le_byte(mA + 4)
+    %put_le_byte(mA + 5)
+    %put_le_byte(mA + 6)
+    %put_le_byte(mA + 7)
+    pop                     ; [amount, to, idx]
+
+    %sha256(mA, 64, mA)     ; mA = sha256(leaf0 ++ leaf1)
+
+    ;; leaf2 ++ leaf3
+    dup2                    ; [to, amount, to, idx]
+    push 96                 ; [96, to, ..]
+    shl                     ; [to << 96, amount, to, idx]
+    push mB                 ; [mB, to << 96, ..]
+    mstore                  ; [amount, to, idx]
+    push 0                  ; [0, ..]
+    push mB + 32            ; [mB + 32, 0, ..]
+    mstore                  ; [amount, to, idx]
+    %sha256(mB, 64, mB)     ; mB = sha256(leaf2 ++ leaf3)
+
+    %sha256(mA, 64, mA)     ; mA = object root
+
+    push DOMAIN             ; [domain, amount, to, idx]
+    push mB                 ; [mB, domain, ..]
+    mstore                  ; [amount, to, idx]
+    %sha256(mA, 64, mMsg)   ; mMsg = signing root
+
+    ;; ---- hash_to_curve(signing root) in G2 (RFC 9380) ----------------------
+    ;; expand_message_xmd with SHA-256 to 256 bytes:
+    ;;   b_0 = H(Z_pad ++ msg ++ 0x0100 ++ 0x00 ++ DST_prime)
+    ;;   b_i = H((b_0 ^ b_{i-1}) ++ i ++ DST_prime), with b_0 ^ b_0 taken as b_0 for i = 1
+    push len(xmdTail)       ; [47, amount, to, idx]
+    push @xmdTail           ; [codeOffset, 47, ..]
+    push mMsgTail           ; [dest, codeOffset, 47, ..]
+    codecopy                ; [amount, to, idx]
+    %sha256(mMsgPrime, msgPrimeSize, mB0)
+
+    push len(xmdTail) - 3   ; [44, amount, to, idx]
+    push @xmdTail + 3       ; [codeOffset, 44, ..]
+    push mRound + 33        ; [dest, codeOffset, 44, ..]
+    codecopy                ; [amount, to, idx]
+
+    push 0                  ; [prev, amount, to, idx]
+    push 1                  ; [i, prev, amount, to, idx]
+xmd_loop:
+    swap1                   ; [prev, i, ..]
+    push mB0                ; [mB0, prev, i, ..]
+    mload                   ; [b0, prev, i, ..]
+    xor                     ; [b0 ^ prev, i, ..]
+    push mRound             ; [mRound, b0 ^ prev, i, ..]
+    mstore                  ; [i, ..]
+    dup1                    ; [i, i, ..]
+    push mRound + 32        ; [mRound + 32, i, i, ..]
+    mstore8                 ; [i, ..]
+
+    dup1                    ; [i, i, ..]
+    push 5                  ; [5, i, i, ..]
+    shl                     ; [32 * i, i, ..]
+    push mUniform - 32      ; [mUniform - 32, 32 * i, i, ..]
+    add                     ; [out, i, ..]
+
+    push 32                 ; [32, out, i, ..]
+    dup2                    ; [out, 32, out, i, ..]
+    push roundSize          ; [77, out, 32, out, i, ..]
+    push mRound             ; [in, 77, out, 32, out, i, ..]
+    push SHA256             ; [addr, in, 77, out, 32, out, i, ..]
+    gas                     ; [gas, addr, in, 77, out, 32, out, i, ..]
+    staticcall              ; [ok, out, i, ..]
+    iszero                  ; [!ok, out, i, ..]
+    jumpi @revert           ; [out, i, ..]
+
+    mload                   ; [b_i, i, ..]
+    swap1                   ; [i, b_i, ..]
+    push 1                  ; [1, i, b_i, ..]
+    add                     ; [i + 1, b_i, ..]
+    dup1                    ; [i + 1, i + 1, b_i, ..]
+    push 9                  ; [9, i + 1, i + 1, b_i, ..]
+    sub                     ; [9 - (i + 1), i + 1, b_i, ..]
+    jumpi @xmd_loop         ; [i + 1, b_i, ..]
+    pop                     ; [b_i, amount, to, idx]
+    pop                     ; [amount, to, idx]
+
+    ;; hash_to_field: four 64-byte chunks, each reduced mod p with MODEXP
+    ;; (exponent 1). A 64-byte modulus makes the output 64 bytes wide, which is
+    ;; the EIP-2537 field element encoding.
+    push 64                 ; [64, ..]
+    push mModexp            ; [mModexp, 64, ..]
+    mstore                  ; base length
+    push 1
+    push mModexp + 32
+    mstore                  ; exponent length
+    push 64
+    push mModexp + 64
+    mstore                  ; modulus length
+    push 1                  ; [1, ..]
+    push mModexp + 160      ; [exponent offset, 1, ..]
+    mstore8                 ; exponent = 1
+    push len(fieldModulus)  ; [64, ..]
+    push @fieldModulus      ; [codeOffset, 64, ..]
+    push mModexp + 161      ; [dest, codeOffset, 64, ..]
+    codecopy                ; [amount, to, idx]
+
+    push 0                  ; [j, amount, to, idx]   byte offset of the chunk
+field_loop:
+    push 64                 ; [64, j, ..]
+    dup2                    ; [j, 64, j, ..]
+    push mUniform           ; [mUniform, j, 64, j, ..]
+    add                     ; [src, 64, j, ..]
+    push mModexp + 96       ; [dest, src, 64, j, ..]
+    mcopy                   ; [j, ..]
+
+    push 64                 ; [64, j, ..]
+    dup2                    ; [j, 64, j, ..]
+    push mFields            ; [mFields, j, 64, j, ..]
+    add                     ; [out, 64, j, ..]
+    push modexpSize         ; [insize, out, 64, j, ..]
+    push mModexp            ; [in, insize, out, 64, j, ..]
+    push MODEXP             ; [addr, in, insize, out, 64, j, ..]
+    gas                     ; [gas, addr, in, insize, out, 64, j, ..]
+    staticcall              ; [ok, j, ..]
+    iszero                  ; [!ok, j, ..]
+    jumpi @revert           ; [j, ..]
+
+    push 64                 ; [64, j, ..]
+    add                     ; [j + 64, ..]
+    dup1                    ; [j + 64, j + 64, ..]
+    push 256                ; [256, j + 64, j + 64, ..]
+    sub                     ; [256 - (j + 64), j + 64, ..]
+    jumpi @field_loop       ; [j + 64, ..]
+    pop                     ; [amount, to, idx]
+
+    ;; Map (e0, e1) and (e2, e3) to G2, add them. The sum is H(m), written
+    ;; straight into the pairing input.
+    %precompile(BLS_MAP_FP2_TO_G2, mFields, 128, mMapped, 256)
+    %precompile(BLS_MAP_FP2_TO_G2, mFields + 128, 128, mMapped + 256, 256)
+    %precompile(BLS_G2ADD, mMapped, 512, mPairing + 128, 256)
+
+    ;; ---- Verify: e(pubkey, H(m)) * e(-G1, signature) == 1 -------------------
+    ;; The precompile fails unless both points are on their curve and in the
+    ;; right subgroup.
+    push 128                ; [128, ..]
+    push 64                 ; [64, 128, ..]
+    push mPairing           ; [dest, 64, 128, ..]
+    calldatacopy            ; pubkey
+
+    push len(negG1)         ; [128, ..]
+    push @negG1             ; [codeOffset, 128, ..]
+    push mPairing + 384     ; [dest, codeOffset, 128, ..]
+    codecopy                ; -G1
+
+    push 256                ; [256, ..]
+    push 192                ; [192, 256, ..]
+    push mPairing + 512     ; [dest, 192, 256, ..]
+    calldatacopy            ; signature
+
+    %precompile(BLS_PAIRING, mPairing, 768, 0, 32)
+    push 1                  ; [1, amount, to, idx]
+    push 0                  ; [0, 1, ..]
+    mload                   ; [result, 1, ..]
+    sub                     ; [result - 1, ..]
+    jumpi @revert           ; [amount, to, idx]
+
+    ;; ---- Pay out -------------------------------------------------------------
+    ;; Clear the record before the external call.
+    push 0                  ; [0, amount, to, idx]
+    dup4                    ; [idx, 0, amount, to, idx]
+    push 1                  ; [1, idx, 0, ..]
+    shl                     ; [credentialsSlot, 0, ..]
+    sstore                  ; [amount, to, idx]
+    push 0                  ; [0, amount, to, idx]
+    dup4                    ; [idx, 0, amount, to, idx]
+    push 1
+    shl                     ; [2*idx, 0, ..]
+    push 1
+    add                     ; [amountSlot, 0, ..]
+    sstore                  ; [amount, to, idx]
+
+    ;; A call to an address without code succeeds and returns nothing.
+    push TOKEN              ; [token, ..]
+    extcodesize             ; [size, ..]
+    iszero                  ; [size == 0, ..]
+    jumpi @revert           ; [amount, to, idx]
+
+    ;; TOKEN.transfer(to, amount)
+    push selector("transfer(address,uint256)") << 224
+    push 0                  ; [0, selector, amount, to, idx]
+    mstore                  ; [amount, to, idx]
+    dup2                    ; [to, amount, to, idx]
+    push 4                  ; [4, to, ..]
+    mstore                  ; [amount, to, idx]
+    dup1                    ; [amount, amount, to, idx]
+    push 36                 ; [36, amount, ..]
+    mstore                  ; [amount, to, idx]
+
+    push 32                 ; [outsize, ..]
+    push 0                  ; [out, outsize, ..]
+    push 68                 ; [insize, out, outsize, ..]
+    push 0                  ; [in, insize, out, outsize, ..]
+    push 0                  ; [value, in, insize, out, outsize, ..]
+    push TOKEN              ; [token, value, in, insize, out, outsize, ..]
+    gas                     ; [gas, token, value, in, insize, out, outsize, ..]
+    call                    ; [ok, amount, to, idx]
+    iszero                  ; [!ok, ..]
+    jumpi @revert           ; [amount, to, idx]
+
+    ;; Accept no return data, or exactly the word 1.
+    returndatasize          ; [rsize, ..]
+    iszero                  ; [rsize == 0, ..]
+    jumpi @paid             ; [amount, to, idx]
+    push 32                 ; [32, ..]
+    returndatasize          ; [rsize, 32, ..]
+    sub                     ; [rsize - 32, ..]
+    jumpi @revert           ; [amount, to, idx]
+    push 1                  ; [1, ..]
+    push 0                  ; [0, 1, ..]
+    mload                   ; [returned, 1, ..]
+    sub                     ; [returned - 1, ..]
+    jumpi @revert           ; [amount, to, idx]
+
+paid:
+    ;; log Claim(index, to, amount)
+    push 0                  ; [0, amount, to, idx]
+    mstore                  ; [to, idx]
+    swap1                   ; [idx, to]
+    push CLAIM_TOPIC        ; [topic0, idx, to]
+    push 32                 ; [32, topic0, idx, to]
+    push 0                  ; [0, 32, topic0, idx, to]
+    log3                    ; []
+    stop
+
+;;; -----------------------------------------------------------------------------
+;;; SYSTEM ENTRY ----------------------------------------------------------------
+;;; -----------------------------------------------------------------------------
+
+system:
+    push RECORD_SIZE        ; [RECORD_SIZE]
+    calldatasize            ; [size, RECORD_SIZE]
+    mod                     ; [size % RECORD_SIZE]
+    jumpi @revert           ; []
+
+    push 0                  ; [i]
+system_loop:
+    dup1                    ; [i, i]
+    calldatasize            ; [size, i, i]
+    eq                      ; [size == i, i]
+    jumpi @system_done      ; [i]
+
+    dup1                    ; [i, i]
+    calldataload            ; [idx, i]
+    push 1                  ; [1, idx, i]
+    shl                     ; [slot, i]
+
+    dup2                    ; [i, slot, i]
+    push 32                 ; [32, i, slot, i]
+    add                     ; [i + 32, slot, i]
+    calldataload            ; [credentials, slot, i]
+    dup2                    ; [slot, credentials, slot, i]
+    sstore                  ; [slot, i]
+
+    push 1                  ; [1, slot, i]
+    add                     ; [amountSlot, i]
+    dup2                    ; [i, amountSlot, i]
+    push 64                 ; [64, i, amountSlot, i]
+    add                     ; [i + 64, amountSlot, i]
+    calldataload            ; [amount, amountSlot, i]
+    dup2                    ; [amountSlot, amount, amountSlot, i]
+    sload                   ; [owed, amount, amountSlot, i]
+    add                     ; [owed + amount, amountSlot, i]
+    swap1                   ; [amountSlot, owed + amount, i]
+    sstore                  ; [i]
+
+    push RECORD_SIZE        ; [RECORD_SIZE, i]
+    add                     ; [i + RECORD_SIZE]
+    jump @system_loop
+
+system_done:
+    stop
+
+revert:
+    push 0
+    push 0
+    revert
+
+;;; -----------------------------------------------------------------------------
+;;; DATA ------------------------------------------------------------------------
+;;; -----------------------------------------------------------------------------
+
+;;; I2OSP(256, 2) ++ I2OSP(0, 1) ++ DST_prime, where DST_prime is
+;;; "BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_POP_" ++ I2OSP(43, 1).
+#bytes xmdTail: 0x010000424c535f5349475f424c53313233383147325f584d443a5348412d3235365f535357555f524f5f504f505f2b
+
+;;; BLS12-381 base field modulus, left-padded to 64 bytes.
+#bytes fieldModulus: 0x000000000000000000000000000000001a0111ea397fe69a4b1ba7b6434bacd764774b84f38512bf6730d2a0f6b0f6241eabfffeb153ffffb9feffffffffaaab
+
+;;; Negated G1 generator in EIP-2537 encoding.
+#bytes negG1: 0x0000000000000000000000000000000017f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aeffb3af00adb22c6bb00000000000000000000000000000000114d1d6855d545a8aa7d76c8cf2e21f267816aef1db507c96655b9d5caac42364e6f38ba0ecb751bad54dcd6b939c2ca
