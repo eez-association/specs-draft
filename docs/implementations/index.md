@@ -9,17 +9,17 @@ not copy the difference.
 
 | Implementation | Checked commit | Pinned EEZ Core | Settlement networks | Scope |
 |---|---|---|---|---|
-| `eez-rollup0` | `6ff63ec` (2026-10-02) | `9735f53` (2026-08-14) | Chiado, Kurtosis devnet | Development client for Rollup0 |
-| `rollupX` | `3b96266` (2026-10-06) | `855fe06` (2026-10-01) | Ethereum, Chiado, Kurtosis devnet | Later fork of `eez-rollup0` with native blob DA and a wider action profile |
+| `eez-rollup0` | `ca459e6b` (2026-12-08) | `143d87e` (2026-10-13) | Chiado, Kurtosis devnet | Development client for Rollup0 |
+| `rollupX` | `8ca0bf23` (2026-12-09) | `84a5b52` (2026-10-21) | Ethereum, Chiado, Kurtosis devnet | Later fork of `eez-rollup0` with native blob DA and a wider action profile |
 
 Both clients are Rust programs built on reth. Each contains a sequencer (block-production loop),
 a composer (Sync-block contents and settlement), a remote proof signer, a deriver, and a follower.
-`rollupX` began as a fork of `eez-rollup0` and still shares much of its structure, but the two now
-pin different EEZ Core versions and use different Rollup0 payload encodings. They cannot validate or
-derive each other's chains.
+`rollupX` began as a fork of `eez-rollup0` and still shares much of its structure. Their EEZ Core
+pins have identical contract sources, but the two use different Rollup0 payload encodings and state
+transition rules. They cannot validate or derive each other's chains.
 
 Neither implementation is a conforming Rollup0 client yet. The largest gaps common to both are the
-inbound protocol-transaction envelope, base-fee routing, the settlement wrapper and candidate
+inbound protocol-transaction envelope and `sourceHash`, the settlement wrapper and candidate
 domain, the validator threshold, and the unsafe-block announcement. `rollupX` is closer to the
 specification in block production, headers, fees, and data availability. However, it adds
 consensus rules and actions that Rollup0 does not have.
