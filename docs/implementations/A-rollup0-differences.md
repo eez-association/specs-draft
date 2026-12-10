@@ -3,14 +3,14 @@
 This appendix is informative. It lists the material differences between the
 [Rollup0 specification](../rollup0-spec/index.md) and two implementations:
 
-- **`eez-rollup0`** at commit `6ff63ec`, with its EEZ Core gitlink pinned to `9735f53`; and
-- **`rollupX`** at commit `3b96266`, with its EEZ Core gitlink pinned to `855fe06`.
+- **`eez-rollup0`** at commit `ca459e6b`, with its EEZ Core gitlink pinned to `143d87e`; and
+- **`rollupX`** at commit `8ca0bf23`, with its EEZ Core gitlink pinned to `84a5b52`.
 
-The comparison was made on 2026-10-06 by reading source code, tests, deployment scripts, and
+The comparison was made on 2026-12-10 by reading source code, tests, deployment scripts, and
 committed genesis files. Nothing was built or executed. Paths are relative to each repository's
 root. Paths that start with `core@<commit>:` are inside `eez-core-protocol` at that commit.
-`rollupX` does not initialize its EEZ Core submodule in the checked tree, so its contract
-behavior was read from `core@855fe06` directly.
+The first version of this appendix (2026-10-06) checked `eez-rollup0` at `6ff63ec` and
+`rollupX` at `3b96266`.
 
 Cosmetic differences, such as internal type names, are omitted unless they change behavior.
 Chapter and section numbers refer to the Rollup0 specification.
@@ -21,43 +21,43 @@ A check mark (✓) means the implementation conforms to the specification on tha
 
 | Area | Rollup0 specification | `eez-rollup0` | `rollupX` |
 |---|---|---|---|
-| EEZ Core version | One pinned version (Appendix D) | `9735f53` | `855fe06`; ABI and digest incompatible with `9735f53` |
+| EEZ Core version | One pinned version (Appendix D) | `143d87e` | `84a5b52`; contract sources identical to `143d87e` |
 | `EEZL2` predeploy | Fixed bytecode at `0xee50…0000`; hardfork to change (3.2) | Immutable at `0x4200…0007` | Upgradeable proxy at `0x4B27…402C` |
-| Inbound transaction | Unsigned type `0x45` with `version`, `sourceHash`, `gasLimit`; no nonce (3.3, F) | Unsigned type `0x76`, nonce, no `sourceHash` | Same as `eez-rollup0` |
-| `SYSTEM_ADDRESS` | `0xffff…fffe` | `0xeeee…0076` | `0xeeee…0076` |
-| Inbound gas limit | `min(remaining, 16,777,216)` | Fixed 2,000,000 | ✓ (implicit, not encoded) |
-| Inbound value credit, zero fee | Required | ✓ | ✓ (sum over the whole table) |
+| Inbound transaction | Unsigned type `0x45` with `version`, `sourceHash`, `gasLimit`; no nonce (3.3, F) | Type `0x45`, no nonce, no `version`; different `sourceHash` | Same as `eez-rollup0` |
+| `SYSTEM_ADDRESS` | `0xffff…fffe` | ✓ | ✓ |
+| Inbound gas limit | `min(remaining, 16,777,216)` | ✓ | ✓ |
+| Inbound value credit, zero fee | Required | ✓ | Zero fee ✓; credits the sum of every incoming call value in the table |
 | `EEZL2` balance neutrality | Checked per protocol transaction | Not checked | Not checked; pooled value allowed |
-| Block-start balance burn | None | None ✓ | Zeroes `EEZL2` and `SYSTEM_ADDRESS` every block |
-| Base fee | Credited to `FEE_COLLECTOR` (11.1) | Burned | Burned |
+| Protocol balance clearing | None | None ✓ | Zeroes `EEZL2` and `SYSTEM_ADDRESS` after each execution group and at block end |
+| Base fee | Credited to `FEE_COLLECTOR` (11.1) | ✓ when `feeCollector` is set; burned if absent | ✓ credit; the committed genesis sets an owned `FeeVault` contract as the collector |
 | EIP-1559 parameters | Elasticity 2, denominator 50 | 2 / 8 | ✓ |
-| `prevRandao` | `P(T).prevRandao`, every interval | Always zero | Seed from the L1 block containing the latest live anchor |
-| Genesis RANDAO reference | Finalized L1 block strictly before genesis | None | Reference at the same timestamp as genesis |
-| EIP-4788 and EL requests | Disabled; empty `requestsHash` enforced | Stock behavior | ✓ |
-| Block grid and timestamps | Consensus rule from genesis | Operational only | ✓ |
-| Fixed header fields | Enforced on import | Built correctly, not enforced | ✓ |
+| `prevRandao` | `P(T).prevRandao`, every interval | Always zero | Seed from an imported L1 block at or before `T`, applied from `T + 6` in the committed profile; update optional |
+| Genesis RANDAO reference | `P(Tgenesis)`: the latest L1 block strictly before genesis; it must be finalized | None | At least one Sync interval before genesis; root `genesis.json` uses L1 block 0 |
+| EIP-4788 and EL requests | Disabled; empty `requestsHash` enforced | ✓ | ✓ |
+| Block grid and timestamps | Consensus rule from genesis | Operational only | ✓ (genesis checked only against the L1 reference; root `genesis.json` is off the Ethereum slot grid) |
+| Fixed header fields | Enforced on import | Built correctly; import enforces a zero `parentBeaconBlockRoot` but allows the stock gas-limit drift | ✓ |
 | L2 blob transactions | Rejected | ✓ | ✓ |
-| EIP-7702 triggers | Permitted | Rejected | Rejected or misclassified |
-| Later hardforks | Adopted at mainnet timestamps | Not configured, not prevented | Rejected by code |
+| EIP-7702 triggers | Permitted | Rejected at ingress only | Rejected or misclassified |
+| Later hardforks | Adopted at mainnet timestamps | Rejected by code | Rejected by code |
 | Ordinary genesis balances | None | 22 prefunded accounts | ✓ (production base) |
-| Data availability | Blobs, empty `callData` | Calldata | ✓ |
-| V0 payload | Appendix D grammar | ✓ (all vectors pass) | Different count encoding; rejects Vectors 1 and 2 |
+| Data availability | Blobs, empty `callData` | Calldata by default; blobs opt-in | ✓ |
+| V0 payload | Appendix D grammar | ✓ (tests cover all seven vectors) | Writes version `0x01`; different count encoding; rejects Vectors 1 and 2 |
 | Action profile | Inbound only, flat, terminal failure | Outbound and inbound; no failures | Outbound, nested, static, revert spans; non-terminal failures |
 | One action per L1 transaction | Enforced | No | No |
-| Blob-carrying triggers | Forbidden | n/a | Supported |
-| `blockNumber` / `customData` | `2^64 - 1`; nine-field domain | `0`; empty | `2^64 - 1`; two fields |
+| Blob-carrying triggers | Forbidden | Rejected at ingress only; no L1 guard | Rejected at ingress only; no L1 guard; the composer reserves blob capacity for them |
+| `blockNumber` / `customData` | `2^64 - 1`; nine-field domain | `2^64 - 1` with two fields on posts that carry actions; `0` otherwise | `2^64 - 1` or an L1 block number; two fields |
 | Wrapper, `lastSettlementBlock` | Required | Absent | Absent |
 | Transient prefix counts | `1` / `0`, wrapper-enforced | `1 + outbound` / `0` | `1 + outbound` / `0` |
 | `crossProofSystemInteractions` | Must be zero | Field does not exist | Field does not exist |
-| Validator threshold | `N = floor(2M / 3) + 1` signatures | One signer only | One signer only |
-| Parent and L1 context binding | Validators bind to canonical settlement | Not bound | ✓ |
+| Validator threshold | `N = floor(2M / 3) + 1` signatures | Manager threshold, not read for a single attester; no formula check | Manager threshold, not read without `EEZ_PROVERS`; no formula check |
+| Parent and L1 context binding | Validators bind to canonical settlement | L1 parent and time on posts that carry actions; only the stateful backend checks the parent settlement against its L1-derived safe block | L1 parent and time, or a historical block hash; parent settlement left to the on-chain root check |
 | `H[0]` | Sync block after its pure-L2 prefix | Sync block before any transaction | ✓ |
 | Prefix bundles | Should be offered | Full bundle only | Full bundle only |
-| Public-mempool fallback | Not a settlement path | Present | ✓ (none) |
-| Validator transport | Encrypted and authenticated | Plaintext | Plaintext |
-| Follower input | Blobs via settlement wrapper | Calldata, direct EEZ call only | Blobs, direct EEZ call only |
-| Unsafe-block distribution | Gossip with producer signature | Polls one RPC | Polls one RPC |
-| Bootstrap | From finalized EEZ hash via `eth`/`snap` | Full replay | Full replay |
+| Public-mempool fallback | Should not be used (7.4) | Sends the `postBatch` only | ✓ (none) |
+| Validator transport | Encrypted and authenticated | Plaintext | ✓ mTLS; plaintext only on loopback |
+| Follower input | Blobs via settlement wrapper | Calldata or blobs; reads wrapper-routed posts | Blobs; the outer transaction must decode as `postAndVerifyBatch` |
+| Unsafe-block distribution | Gossip with producer signature | Gossip with an EIP-712 signed head, one signer | Polls one RPC |
+| Bootstrap | From the finalized EEZ hash via `eth`, then `snap` or full execution (10.3) | ✓ From peers to the L1-finalized EEZ root, full execution | Full replay |
 | Finalized view on reorg | Never retreats | Can retreat | Can retreat |
 
 ## A.2 EEZ Core Dependency
@@ -70,50 +70,60 @@ Section 8.3 and Appendix D.1 require `crossProofSystemInteractions = bytes32(0)`
 
 - Neither pinned EEZ Core has a `crossProofSystemInteractions` field, so that requirement cannot be
   implemented. Both fold `customDataHashes` and a bound sender into the public input
-  (`crates/eez-protocol/src/public_inputs.rs:33-50`, identical in both).
+  (`crates/eez-protocol/src/public_inputs.rs:34-49` in `eez-rollup0`, `:35-50` in `rollupX`;
+  the function is identical).
 - Both force `bindMsgSenderInPublicInput = false`. The specification does not mention this field.
 - Neither pin has a failed-lookup object. Both use `ExecutionEntry.success` and read-only
   `StaticExecutionEntry` instead of `LookupCall`.
 - Both pins scan forward and skip non-matching queue entries (`_findMatchingEntry`;
-  `core@855fe06:src/EEZ.sol:927-946`). Because each Rollup0 entry is chained by its
+  `core@143d87e:src/EEZ.sol:930-946, 1273-1290`). Because each Rollup0 entry is chained by its
   `currentRoot` pin, this does not change the successful prefix, and `cursor = k - 1` still holds.
 
-**Differences between the pins.** `855fe06` is 64 commits after `9735f53`. Several changes break
-compatibility:
+**Differences between the pins.** `84a5b52` is 20 commits after `143d87e`. The two pins have
+identical contract sources: the later commits change only scripts, tests, documentation, the
+trace decoder, CI, and Foundry read permissions, and no file under `src/` changes. The two
+clients therefore use the same ABI and the same entry and public-input digests.
+
+Both pins include the following changes made after `9735f53`. `855fe06` already has them:
 
 - `StateUpdate{rollupId, currentState, newState, int256 etherDelta}` became
-  `RollupUpdate{rollupId, int192 etherDelta, currentRoot, newRoot}`. Entry hashes and
-  `publicInputsHash` therefore differ between the two clients.
-- `L2ExecutionPerformed` gained an `etherBalance` field, which changes its topic. `BatchPosted` and
-  `StateUpdated`/`RootUpdated` also changed.
-- `EEZL2.executeIncomingCrossChainCall` changed from explicit `destination`, `value`, `data`,
-  `sourceAddress`, and `sourceRollup` arguments (selector `0x8d8461d9`) to
-  `(ExecutionEntry[], StaticExecutionEntryL2[])` (selector `0xc3fb5f3d`). The `msg.value == value`
-  check was removed (`core@855fe06:src/L2/EEZL2.sol:300-318`).
-- `EEZ`, the `Rollup` manager, and `EEZL2` became upgradeable proxies. The reference manager accepts
-  registration only from its owner.
+  `RollupUpdate{rollupId, int192 etherDelta, currentRoot, newRoot}`.
+- `L2ExecutionPerformed` has an `etherBalance` field. `BatchPosted` and `RootUpdated` use their new
+  forms.
+- `EEZL2.executeIncomingCrossChainCall` takes `(ExecutionEntry[], StaticExecutionEntryL2[])`
+  (selector `0xc3fb5f3d`). It has no `msg.value == value` check
+  (`core@143d87e:src/L2/EEZL2.sol:296-316`).
+- In the EEZ Core reference deployment, `EEZ`, the `Rollup` manager, and `EEZL2` are upgradeable
+  proxies. `eez-rollup0` proxies only the manager. The reference manager accepts registration only
+  from its owner.
 
-`eez-rollup0`'s ABI mirror comments and test fixtures still name an older pin, `6fcc90b`
-(`crates/eez-protocol/src/abi.rs:244`). The L2 ABI did not change between `6fcc90b` and `9735f53`.
-`rollupX`'s selector-lock comment names `e84c2b6`.
+In the protocol contracts, both pins differ from `855fe06` in one check: `EEZ` and `EEZL2` reject a
+forwarded call that targets the manager itself (`EEZDestinationForbidden`). This check changes the
+`EEZL2` bytecode, so a genesis built from `855fe06` does not match. The other changes under
+`src/` are in `src/periphery/` and `src/TODO.md`.
+
+`eez-rollup0`'s ABI mirror comments and test fixtures name its own pin, `143d87e`
+(`crates/eez-protocol/src/abi.rs:283`). `rollupX`'s selector-lock comment still names `e84c2b6`
+(`crates/eez-protocol/src/abi.rs:259`). Its rolling-hash fixtures name `6fcc90b`
+(`crates/eez-protocol/tests/rolling_hash_vectors.rs:13`).
 
 ## A.3 Genesis, Addresses, and Hardforks
 
 | Item | Specification | `eez-rollup0` | `rollupX` |
 |---|---|---|---|
-| Chain ID | Not yet fixed | `6290` | `696990` |
-| `EEZL2` | `0xee50…0000`, fixed bytecode | `0x4200…0007` (OP Stack namespace), immutable | `EEZProxy` at `0x4B27…402C`; ProxyAdmin owner in committed genesis is public Anvil key `0xf39F…2266` |
-| `SYSTEM_ADDRESS` | `0xffff…fffe` (shared with EIP-2935) | `0xeeee…0076` | `0xeeee…0076` |
-| `FEE_COLLECTOR` | Genesis parameter | Absent | Absent (`EEZ_L2_FEE_RECIPIENT` is only the coinbase) |
+| Chain ID | Not yet fixed | `6290` | `696990` in `genesis.json`; the two running Chiado deployments use `699169` and `916969` |
+| `EEZL2` | `0xee50…0000`, fixed bytecode | `0x4200…0007` (OP Stack namespace), immutable | `EEZProxy` at `0x4B27…402C`; ProxyAdmin owner in the root `genesis.json` is public Anvil key `0xf39F…2266`; the running Chiado deployments use other owners (`0x3ED3…f5E8` and `0x2eA2…1E52`) |
+| `SYSTEM_ADDRESS` | `0xffff…fffe` (shared with EIP-2935) | ✓ | ✓ |
+| `FEE_COLLECTOR` | Genesis parameter | ✓ `config.feeCollector` (`crates/eez-evm/src/lib.rs:39-47`); committed genesis uses Anvil key `0xf39F…2266`; base fees are burned if the field is absent | Required `config.rollupX.feeCollector`; committed genesis uses the `FeeVault` proxy at `0xeeee…0078`, a contract with an owner (`crates/eez-protocol/src/l2/derivation.rs:33-36`) |
 | Ordinary balances | None | 20 Anvil keys, `0xdead…dead`, and one other | None in `genesis.json`; `genesis.dev.json` is funded |
-| Extra predeploys | None | Accept-all contract at `0x4200…0008` | None |
-| RANDAO reference | Finalized L1 block strictly before genesis | None; `mixHash = 0` | Authenticated reference, but at the genesis timestamp; committed `genesis.json` uses a placeholder (Ethereum block 0) |
-| Initial EEZ commitment | Genesis block hash | ✓ (`scripts/deploy.sh:240-251`) | ✓ (`scripts/deploy.sh:296-314`) |
-| Forks | Osaka at genesis; later forks at mainnet timestamps | Through Osaka at 0; later forks not configured but not prevented | Through Osaka at 0; `amsterdam_time` and `bogota_time` rejected (`crates/eez-evm/src/profile.rs:85-117`) |
-| Rollup ID | Assigned at registration | Assumed `1` | Assumed `1` |
+| Extra predeploys | None | None ✓ | L1 history proxy at `0xeeee…0077` and `FeeVault` proxy at `0xeeee…0078`, with their implementations and ProxyAdmins; each ProxyAdmin owner in the root `genesis.json` is `0xf39F…2266`. The node validates only the L1 history proxy, its implementation, and its ProxyAdmin at genesis (`crates/eez-evm/src/profile.rs:135-150, 155-197`) |
+| RANDAO reference | `P(Tgenesis)`: the latest L1 block strictly before genesis; it must be finalized | None; `mixHash = 0` | Authenticated reference at least one Sync interval before genesis (`crates/eez-protocol/src/l2/derivation.rs:98-109, 127-129`); the root `genesis.json` uses a placeholder (Ethereum block 0). Block 0 is treated as final without a finalized-head query and is checked against canonical block 0 (`crates/eez-node-common/src/lib.rs:202-208`, `crates/eez-l1/src/derivation.rs:85-94`). The running Chiado deployments use finalized Chiado references. |
+| Initial EEZ commitment | Genesis block hash | ✓ (`scripts/deploy.sh:261-273`) | ✓ (`scripts/deploy.sh:382-404`) |
+| Forks | Osaka at genesis; later forks at mainnet timestamps | Through Osaka at 0 in `genesis.json` and `scripts/deploy.sh`, not required by the node; `amsterdam_time` and `bogota_time` rejected (`crates/eez-primitives/src/lib.rs:21-28`) | Through Osaka at 0; `amsterdam_time` and `bogota_time` rejected (`crates/eez-evm/src/profile.rs:76-113`) |
+| Rollup ID | Assigned at registration | Read from `EEZ_ROLLUP_ID`; `scripts/deploy.sh` requires `1` for a fresh registry | Read from `EEZ_ROLLUP_ID`; `scripts/deploy.sh` requires `1` for a fresh registry; the two running Chiado deployments use `2` and `4` |
 
-`rollupX`'s fork rule conforms today because no later fork has been adopted. However, adopting
-one will require a code change, not only a chain-specification entry.
+Both clients reject `amsterdam_time` and `bogota_time`. Adopting a later fork therefore requires a
+code change in both clients, not only a chain-specification entry.
 
 `rollupX`'s upgradeable `EEZL2` contradicts Section 3.2: an ordinary L2 transaction from the proxy
 owner can replace the implementation without a Rollup0 hardfork.
@@ -122,18 +132,20 @@ owner can replace the implementation without a Rollup0 hardfork.
 
 | Rule (Chapter 4) | `eez-rollup0` | `rollupX` |
 |---|---|---|
-| Sync positions at `n mod 6 = 0`; `timestamp = parent + 2` | Timing comes from environment variables (`crates/eez-driver/src/timing.rs:56-135`). Sync heights come from observed L1 heads. Import checks only that timestamps increase. | Enforced from genesis: (2 s, 6) for L1 chain 1 and (1 s, 5) for chain 10200 (`crates/eez-protocol/src/l2/derivation.rs:64-133`). |
-| Genesis on the settlement slot grid | Depends on `scripts/deploy.sh` rewriting the timestamp. The committed `genesis.json` is off-grid. | Enforced. |
-| `prevRandao = P(T).prevRandao` for all six blocks after `T` | Always zero (`crates/eez-driver/src/sequencer.rs:118-124`, `crates/eez-deriver/src/deriver.rs:783`). | `mix_hash` of the L1 block that contains the latest accepted live anchor. Catch-up anchors and intervals without an anchor keep the old seed (`crates/eez-l1/src/derivation.rs:309-326, 366-384`). |
-| `parentBeaconBlockRoot = 0`, no EIP-4788 call | Root is zero, but the stock EIP-4788 call runs; it is a no-op only because the contract is absent from genesis. | ✓ Enforced (`crates/eez-evm/src/block.rs:136-160`). |
-| No EL request processing; `requestsHash = sha256("")` | Stock Prague processing; hash not enforced. | ✓ Enforced (`crates/eez-evm/src/block.rs:204-222`). |
-| Fixed `gasLimit` 30,000,000 and other fixed fields | Builder uses the right values. Import allows the stock ±1/1024 gas-limit drift. | ✓ Enforced on headers and Engine payloads (`crates/eez-protocol/src/l2.rs:43-77`). |
-| Beneficiary chosen per block and carried in the payload | ✓ Carried. Always `0x0` in practice, so all priority fees go to the zero address. | ✓ Configurable via `EEZ_L2_FEE_RECIPIENT`. |
+| Sync positions at `n mod 6 = 0`; `timestamp = parent + 2` | Timing comes from environment variables (`crates/eez-timing/src/timing.rs:104-122`). Sync heights come from observed L1 heads. Import checks only that timestamps increase. | Enforced from genesis: (2 s, 6) for L1 chain 1 and (1 s, 5) for chain 10200 (`crates/eez-protocol/src/l2/derivation.rs:82-94, 150-166, 239-247`). |
+| Genesis on the settlement slot grid | Depends on `scripts/deploy.sh` rewriting the timestamp. The committed `genesis.json` is off-grid. | Enforced relative to the L1 reference block timestamp (`crates/eez-protocol/src/l2/derivation.rs:98-109`). The root `genesis.json` passes this check, but its reference (Ethereum block 0) is not on the beacon slot grid, so its genesis is off the real Ethereum slot grid. |
+| `prevRandao = P(T).prevRandao` for all six blocks after `T` | Always zero (`crates/eez-driver/src/block_builder.rs:88-92`, `crates/eez-deriver/src/deriver.rs:1095`). | `mix_hash` of the newest L1 block imported by the block's history transaction, at or before the Sync cutoff. The import runs at a fixed offset after each Sync position. A block without the import keeps the parent seed (`crates/eez-evm/src/lib.rs:265-290`, `crates/eez-protocol/src/l1_history.rs:425-438, 497-500`). |
+| `parentBeaconBlockRoot = 0`, no EIP-4788 call | ✓ Block-level hooks are pinned to the Merge, and a non-zero root is rejected (`crates/eez-evm/src/block.rs:61-63, 159-171`). | ✓ Enforced (`crates/eez-protocol/src/l2.rs:44-48`); no EIP-4788 call (`crates/eez-evm/src/block.rs:215-250`). |
+| No EL request processing; `requestsHash = sha256("")` | ✓ No request processing (Merge-pinned hooks). The empty hash relies on the stock header check. | ✓ Enforced (`crates/eez-protocol/src/l2.rs:49-51`). |
+| Fixed `gasLimit` 30,000,000 and other fixed fields | Builder uses the right values. Import allows the stock ±1/1024 gas-limit drift. | ✓ Enforced on headers and Engine payloads (`crates/eez-protocol/src/l2.rs:31-64`, `crates/eez-evm/src/profile.rs:26-68`). |
+| Beneficiary chosen per block and carried in the payload | ✓ Carried. Configurable via `EEZ_L2_FEE_RECIPIENT`; the default is the genesis `feeCollector`. | ✓ Configurable via `EEZ_L2_FEE_RECIPIENT`. |
 | No L2 blob transactions | ✓ Pool, executor, builder, and composer. | ✓ Same, plus `blobGasUsed` and `excessBlobGas` enforced. |
 
-`rollupX`'s seed rule is the rule the specification rejected: the seed has a one-slot lag, depends
-on whether an anchor landed, and treats catch-up anchors specially. On a reorg it restores the
-last surviving live seed instead of recomputing `P(T)`.
+`rollupX`'s seed rule does not depend on anchors, but it differs from Section 4. The source block
+can be the Ethereum block at `T`, not only a block before `T`. The new seed first applies at a fixed
+offset after `T` (`T + 6` with the committed `historyUpdateOffset = 2`), not at `T + 2`. The composer
+can also select an older eligible block as the seed source, or skip the update. A block without the
+update keeps the parent seed.
 
 `rollupX` lets any other settlement chain pick its own whole-second schedule. `genesis.dev.json`
 uses 1 s and 4 positions. The specification defines only Ethereum and Chiado.
@@ -150,12 +162,12 @@ denominator 50, with a genesis base fee of 1 gwei.
 
 | Rule | `eez-rollup0` | `rollupX` |
 |---|---|---|
-| Base-fee routing | Burned by stock reth execution (`crates/eez-evm/src/lib.rs:96-108`) | Burned by stock reth execution (`crates/eez-evm/src/block.rs:183-199`) |
-| EIP-1559 parameters | Stock 2 / 8 | ✓ 2 / 50 (`crates/eez-protocol/src/l2.rs:29-33`) |
+| Base-fee routing | ✓ Credited to the genesis `feeCollector` (`crates/eez-evm/src/evm.rs:240-264`); burned if the field is absent | ✓ Credited to the genesis `feeCollector` (`crates/eez-evm/src/runtime.rs:42-66`) |
+| EIP-1559 parameters | Stock 2 / 8 | ✓ 2 / 50 (`crates/eez-protocol/src/l2.rs:21`) |
 | Genesis base fee | ✓ 1 gwei (reth default) | ✓ 1 gwei, enforced |
 
-Both clients would compute a different state root from a conforming client in every block with a
-non-zero-gas ordinary transaction.
+`eez-rollup0` uses the 2/8 parameters, so its base fee, and therefore its block headers, differ
+from those of a conforming client from block 1 onward.
 
 ## A.6 Inbound Protocol Transactions
 
@@ -171,33 +183,37 @@ Appendix E.3 with a native unsigned transaction (`docs/native-system-transaction
 
 | Rule | `eez-rollup0` | `rollupX` |
 |---|---|---|
-| Envelope | Type `0x76`, `rlp([chainId, nonce, to, value, input])` (`crates/eez-primitives/src/lib.rs:13, 34-44`) | Same (`crates/eez-primitives/src/lib.rs:13, 60-69`) |
-| `sourceHash` and origin binding | Absent; identical actions differ only by nonce | Absent |
-| Nonce | Checked and incremented, so `SYSTEM_ADDRESS` becomes a persistent account | Same |
-| Gas limit | Fixed 2,000,000; composer reserves 2M per delivery | `min(remaining, cap)`, not encoded; cap is read from revm instead of frozen at 2^24 |
-| Fee | ✓ Zero gas price, no deduction | ✓ Same, plus empty access list, blobs, and authorization list enforced |
+| Envelope | Type `0x45`, `rlp([chainId, sourceHash, gasLimit, to, value, input])`; no `version` field (`crates/eez-primitives/src/lib.rs:35, 63-75`) | Same (`crates/eez-primitives/src/lib.rs:23, 63-74`) |
+| `sourceHash` and origin binding | `keccak256(abi.encode("SOURCE_ENTRY_V1", rollup0ChainId, l1ParentHash, uint64 index))` (`crates/eez-protocol/src/native_source.rs:60-72`). It does not bind the settlement chain ID, L1 EEZ address, rollup ID, version, settlement timestamp, or call hash. The index also counts outbound `[load, user]` groups. | Same (`crates/eez-protocol/src/native_source.rs:59-71`) |
+| Nonce | ✓ No nonce; the `SYSTEM_ADDRESS` nonce is not checked or incremented | ✓ Same |
+| Gas limit | ✓ `min(remaining, 2^24)`, encoded and checked at its block position (`crates/eez-evm/src/block.rs:204-214`) | ✓ Same (`crates/eez-evm/src/block.rs:286-304`) |
+| Fee | ✓ Zero gas price, no deduction | ✓ Same, plus the EVM rejects a non-empty access list, a nonce, or a gas price |
 | Value credit | ✓ Mints exactly `value`; rolled back on failure | Mints the sum of every incoming call value in the table, including nested callbacks |
-| Status-0 receipt | Block execution accepts it; only the signer and composer reject it | Same |
-| `EEZL2` balance neutrality | Not checked | Not checked; `855fe06` treats `msg.value` as pooled funding |
-| EIP-4788 call before execution | Runs | ✓ Skipped |
-| RPC object | No `version`, `sourceHash`, or `yParity`; real nonce; `gas` = 2M | Same, but `gas` reports the cap, not the applied budget |
-| Pool and gossip | ✓ Type cannot enter the pool | ✓ Same, plus rejected by the payload builder and by the EVM for non-native senders |
+| Status-0 receipt | Block execution accepts it; the signer and composer reject it | Same |
+| `EEZL2` balance neutrality | Not checked; `core@143d87e` treats `msg.value` as pooled funding | Same (`core@84a5b52`) |
+| EIP-4788 call before execution | ✓ Skipped | ✓ Skipped |
+| RPC object | No `version`; zero `nonce`, `gasPrice`, `v`, `r`, `s`, and `yParity` placeholders; `gas` = encoded `gasLimit` | Same |
+| Pool and gossip | ✓ Type cannot enter the pool; the EVM also rejects an ordinary transaction whose sender is `SYSTEM_ADDRESS` | ✓ Same, plus rejected by the payload builder |
 
-**`rollupX` block-start burn.** `rollupX` zeroes the balances of `EEZL2` and `SYSTEM_ADDRESS` as a
-pre-execution state change in every L2 block (`crates/eez-evm/src/block.rs:71-110, 157`). Rollup0
-has no such rule. It changes the state root whenever either account holds ether, and it destroys L2
-supply that is still backed on Ethereum, contradicting the no-burn supply argument in Sections 5.5
-and 11.1.
+**`rollupX` balance clearing.** `rollupX` zeroes the balances of `EEZL2` and `SYSTEM_ADDRESS` after
+each complete execution group and at block finalization (`crates/eez-evm/src/block.rs:321-328,
+351-357, 384-388`). Rollup0 has no such rule. It changes the state root whenever either account
+holds ether at those points, and it destroys L2 supply that is still backed on Ethereum,
+contradicting the no-burn supply argument in Sections 5.5 and 11.1.
 
 **Extra protocol-transaction kind.** Both clients also emit a `loadExecutionTable` system
 transaction followed by a signed user transaction that consumes it. These `[load, user]` pairs
 carry outbound Rollup0-to-Ethereum calls. Section 9.4 says Rollup0 V1 has no such path, and the
 specification defines only `executeIncomingCrossChainCall`. In both clients the Sync block orders
-all outbound pairs first, then inbound deliveries.
+all outbound pairs first, then inbound deliveries. `rollupX` also defines a second native type,
+`0x46`. It imports L1 block hashes into a history predeploy at `0xeeee…0077` and is valid only as
+the first transaction of a block (`crates/eez-primitives/src/history.rs:4-35`,
+`crates/eez-evm/src/block.rs:265-271`).
 
-**Entry shape.** Both `EEZL2` versions accept several execution entries and static entries but run
-only `entries[0]`. Both signers narrow this to one entry and no static entries
-(`crates/eez-proof-signer/src/settlement/inbound.rs:95-104` in `eez-rollup0`, `:122-131` in
+**Entry shape.** `EEZL2` at both pins accepts several execution entries and static entries.
+`executeIncomingCrossChainCall` runs only `entries[0]`; later entries stay in the table for
+follow-up proxy calls. Both signers narrow this to one entry and no static entries
+(`crates/eez-proof-signer/src/settlement/inbound.rs:82-91` in `eez-rollup0`, `:122-131` in
 `rollupX`). `eez-rollup0` also requires a flat entry. `rollupX` allows nested
 `expectedOutgoingCalls`, which are Ethereum-to-Rollup0-to-Ethereum callbacks beyond V1.
 
@@ -211,28 +227,32 @@ action. Each Ethereum trigger produces at most one action.
 | Rule | `eez-rollup0` | `rollupX` |
 |---|---|---|
 | Directions | Anchor, outbound, inbound | Anchor, outbound, inbound effects and lookups |
-| Nesting and static calls | Flat only | Nested and reentrant calls, top-level static calls, `Snapshot`/`Revert` regions (`crates/eez-proof-signer/SPEC.md:39-72`) |
-| Failed actions | Not supported. The composer evicts reverting triggers and the protocol layer rejects `success = false`. | ✓ Lookup-only with no L2 transaction (`crates/eez-protocol/src/entries/materialize.rs:71-124`) |
-| Failure is terminal | n/a | Not required. A later success may follow a failure (`crates/eez-proof-signer/src/settlement/effect_binding.rs:513-528`). |
+| Nesting and static calls | Flat only | Nested and reentrant calls, top-level and recursive static calls, `Snapshot`/`Revert` regions (`crates/eez-proof-signer/SPEC.md:51-87`) |
+| Failed actions | Not supported. The composer evicts reverting triggers and the protocol layer rejects `success = false`. | ✓ Lookup-only with no L2 transaction (`crates/eez-proof-signer/SPEC.md:67-72`, `crates/eez-protocol/src/entries/materialize.rs:125-138`) |
+| Failure is terminal | n/a | Not required. A later success may follow a failure (`crates/eez-proof-signer/src/settlement/effect_binding.rs:371-387`). |
 | Revert spans in inbound tables | n/a | Allowed; inner effects can roll back inside a committed delivery |
 | One action per L1 transaction | Not enforced; one trigger can yield several inbound deliveries | Same; several outbound calls per transaction are also allowed |
-| L1 per-transaction consumption guard | Absent from `core@9735f53` | Absent from `core@855fe06` |
-| Blob-carrying triggers | No blob support | Supported as "companion blobs"; blob capacity is reserved for them (`crates/eez-blob-codec/src/limits.rs:35-56`) |
-| EIP-7702 triggers | Rejected by the cross-chain front (`crates/eez-node/src/ingress.rs:165-180`) | Allowlist applies only after a trace classifies the transaction as cross-chain. The trace omits the authorization list, so a trigger that reaches a proxy only through delegated code is likely forwarded to the L1 mempool. |
-| `Call.gas` | Composer produces only zero | Decoder rejects any non-zero value (`crates/eez-protocol/src/blob_semantics.rs:282-284`) |
+| L1 per-transaction consumption guard | Absent from `core@143d87e` | Absent from `core@84a5b52` |
+| Blob-carrying triggers | Rejected only by the cross-chain front (`crates/eez-node/src/ingress.rs:184-195`); no L1 guard | Rejected by the cross-chain front whenever the front keeps the transaction instead of forwarding it (`crates/eez-node/src/ingress.rs:96, 218-228`). A blob transaction that the trace classifies as ordinary is forwarded to the L1 mempool (`crates/eez-node/src/ingress.rs:935-944`). The composer still reserves blob capacity for blob-carrying L1 transactions in a bundle (`crates/eez-blob-codec/src/limits.rs:35-56`). No L1 guard. |
+| EIP-7702 triggers | Rejected by the cross-chain front (`crates/eez-node/src/ingress.rs:184-195`) | The allowlist applies only when the front keeps the transaction (see the row above). The trace omits the authorization list, so a trigger that reaches a proxy only through code delegated by its own authorization list is likely forwarded to the L1 mempool. |
+| `Call.gas` | Composer produces only zero. The blob decoder accepts any value; the protocol layer and the signer reject a non-zero value (`crates/eez-protocol/src/entries/mod.rs:760-764`) | Decoder rejects any non-zero value (`crates/eez-protocol/src/blob_semantics.rs:321-323`) |
 
 ## A.8 Data Availability and Wire Formats
 
-**Carrier.** `eez-rollup0` publishes the EEZ stream in `postAndVerifyBatch` calldata, without a
-`CloseBlobStream` marker. Under EEZ Core's blob format, that stream is not valid. Public-input
-hashing requires empty `blobIndices` (`crates/eez-protocol/src/public_inputs.rs:166-215`).
-`rollupX` conforms: it sends a type-3 transaction with `blobIndices = [0..m)`, empty `callData`,
-and a `ChainOperation`, brackets, and `CloseBlobStream` stream. Its field-element packing matches
-EEZ Core's `BlobPacking.sol` and c-kzg. It rejects non-zero padding after the close marker. EEZ
-Core says only that padding must be zeroed and that readers skip it.
+**Carrier.** By default, `eez-rollup0` publishes the EEZ stream in `postAndVerifyBatch` calldata,
+without a `CloseBlobStream` marker (`crates/eez-l1/src/config.rs:198-210`). EEZ Core accepts
+this zero-blob stream, but Section 7.3 requires blobs and empty `callData`. With
+`EEZ_SETTLEMENT_PROFILE=blob`, `eez-rollup0` sends a type-3 transaction with
+`blobIndices = [0..m)`, empty `callData`, and a closed stream
+(`crates/eez-composer/src/composer/post_batch.rs:352-370`). `rollupX` conforms: it sends a type-3
+transaction with `blobIndices = [0..m)`, empty `callData`, and a `ChainOperation`, brackets, and
+`CloseBlobStream` stream. Its field-element packing matches EEZ Core's `BlobPacking.sol` and c-kzg.
+`eez-rollup0` uses the same packing. Both clients reject non-zero padding after the close marker.
+The EEZ Core format text says that padding must be zeroed and that readers skip it. EEZ Core's
+reference decoder (`script/blob/BlobCodec.sol`) also rejects non-zero padding.
 
-**V0 payload.** `eez-rollup0` implements Appendix D.4.2 and D.4.3 exactly, and passes all seven
-specification vectors (`crates/eez-payload-codec/src/lib.rs:703-815`). `rollupX` replaces the
+**V0 payload.** `eez-rollup0` implements Appendix D.4.2 and D.4.3 exactly, and has tests for all
+seven specification vectors (`crates/eez-payload-codec/src/lib.rs:793-908`). `rollupX` replaces the
 `uvarint32` count column with run tokens (`crates/eez-payload-codec/src/v0/counts.rs`):
 
 | Bytes | Meaning |
@@ -245,8 +265,13 @@ specification vectors (`crates/eez-payload-codec/src/lib.rs:703-815`). `rollupX`
 
 `rollupX` rejects two adjacent empty tokens, so it rejects specification Vectors 1 and 2. It caps
 each block at 16,383 transactions and drops the `block_count <= remaining` pre-check. Its
-documentation describes this as a deliberate amendment (`docs/proposals/two-byte-da-v0.md`). Both
-clients use payload version `0x00`, but neither can decode the other's payloads.
+documentation describes this as a deliberate amendment (`docs/proposals/two-byte-da-v0.md`).
+`eez-rollup0` uses payload version `0x00`. `rollupX` writes version `0x01` and accepts `0x00`
+and `0x01` (`crates/eez-payload-codec/src/v0.rs:22-44`,
+`crates/eez-driver/src/derivation/encoding.rs:89`). Appendix D.4.2 defines only `0x00`.
+`eez-rollup0` cannot decode `rollupX`'s `0x01` payloads. `rollupX` rejects an `eez-rollup0` payload
+that has two adjacent empty blocks. It misreads the count column of a block with 128 or more
+transactions, so it cannot decode that payload correctly.
 
 Both clients conform on `uvarint32` canonicality, maximal beneficiary and `extraData` runs, the
 `T <= remaining / 2` check, exact body consumption, no compression, and the EEZ message field
@@ -254,11 +279,12 @@ encodings.
 
 **Bracket profile.**
 
-- `eez-rollup0` reads `tx_data` and discards it, so non-empty values are accepted; a test asserts
-  this (`crates/eez-payload-codec/src/container.rs:431-445`). It emits outbound brackets.
+- `eez-rollup0` rejects non-empty `tx_data`
+  (`crates/eez-payload-codec/src/container.rs:250-254`). It emits outbound brackets.
 - `rollupX` admits the full EEZ grammar inside the frame. For Rollup0-origin actions,
   `Initiate.tx_data` holds the signed L2 user transaction, which is published nowhere else. For
-  Ethereum-origin brackets it requires empty `tx_data`.
+  Ethereum-origin brackets it writes empty `tx_data`, and its signer rejects non-empty `tx_data`.
+  Its decoder and follower do not check this field.
 - Neither enforces "no bracket after `ReturnFail`".
 - `eez-rollup0`'s deriver skips a payload whose `ChainOperation` names another chain instead of
   rejecting it.
@@ -266,61 +292,66 @@ encodings.
 **Other wire formats.**
 
 - Neither client implements the Appendix D.6 unsafe-block announcement or its domain tag.
-- Both use the type-`0x76` envelope described in [A.6](#a6-inbound-protocol-transactions) instead
-  of the Appendix D.5 envelope.
-- `rollupX`'s `crates/eez-control-rpc/SPEC.md` Section 3.1 lists `blockNumber` as zero in a table
-  but requires `uint64.max` a few paragraphs later. The code uses `uint64.max`.
+  `eez-rollup0` signs an EIP-712 `SignedHead` under the domain name `EEZ Sequencer` instead
+  (`crates/eez-seq-sig/src/head.rs:4-33`).
+- Both use a type-`0x45` envelope without the `version` field, as described in
+  [A.6](#a6-inbound-protocol-transactions), instead of the Appendix D.5 envelope.
 
 ## A.9 Composer, Validation, and Settlement
 
 **Settlement contracts.** Neither repository contains a Rollup0 manager, settlement wrapper,
 candidate domain, transaction-scoped manager authorization, or `lastSettlementBlock` gate. Both
-deploy the reference `Rollup.sol` from their EEZ Core pin and call `postAndVerifyBatch` directly.
-Both followers work around several batches in one Ethereum block off-chain. Neither treats
-`BatchPosted` alone as anchor acceptance, which matches Section 8.4.
+deploy the reference `Rollup.sol` from their EEZ Core pin. `eez-rollup0` calls
+`postAndVerifyBatch` directly. `rollupX` does so by default, but can also post through an
+optional forwarding contract (`EEZ_L1_POSTBATCH_TARGET`). The repository's fixture forwards the
+batch and then checks the roots of the last immediate entry. The client checks only that the target
+forwards to the registry. The forwarder is not a Rollup0 settlement wrapper. Both followers work
+around several batches in one Ethereum block off-chain. Neither treats `BatchPosted` alone as
+anchor acceptance, which matches Section 8.4.
 
 | Rule | `eez-rollup0` | `rollupX` |
 |---|---|---|
-| `blockNumber` | `0`, so `customData` is empty and signatures commit no slot | ✓ `2^64 - 1` |
-| `customData` | Empty | `abi.encode(timestamp, parentHash)` only; no tag, chain IDs, or addresses |
+| `blockNumber` | `2^64 - 1` on posts that carry actions; `0` on anchor-only and historical posts, so those signatures commit no slot | `2^64 - 1`; the observed Ethereum head `B` for catch-up posts without actions |
+| `customData` | `abi.encode(timestamp, parentHash)` on posts that carry actions, empty otherwise; no tag, chain IDs, or addresses | `abi.encode(timestamp, parentHash)`, or `abi.encode(0, blockhash(B))` for catch-up; no tag, chain IDs, or addresses |
 | Transient prefix counts | `immediateEntryCount = 1 + outbound`; checked only by the signer and not in the digest | Same |
-| Validators | One proof system, threshold 1; signer rejects any other shape | Same |
-| Manager ownership | Deployer EOA, non-upgradeable | Deployer EOA; `EEZ` and manager are upgradeable proxies |
-| Parent binding | Stateless backend binds nothing; stateful backend trusts the local follower database | ✓ Signer authenticates the parent settlement, the canonical L1 parent hash, and the registry root |
-| `H[0]` | Terminal block before any transaction, so a Sync block cannot hold pure-L2 transactions | ✓ Includes the pure-L2 prefix |
+| Validators | Proofs from `threshold` distinct proof systems, read from the manager; a single configured attester skips the read; no `floor(2M / 3) + 1` check; the deploy script sets threshold 1 | Same, but the read is skipped only when `EEZ_PROVERS` is unset |
+| Manager ownership | Deployer EOA; the manager is an upgradeable proxy, `EEZ` is not | Deployer EOA; `EEZ` and manager are upgradeable proxies |
+| Parent binding | Posts that carry actions bind the Ethereum parent hash and timestamp. The validation backends are in the `provers` submodule. Per the signer specification (`crates/eez-proof-signer/SPEC.md:58-64`), the stateless backend does not bind the parent settlement. The stateful backend requires the session anchor to be its follower's L1-derived safe block. | The signer has no Ethereum provider. Live posts bind the Ethereum parent hash and timestamp; catch-up posts bind `blockhash(B)` only. For the parent settlement, the signer relies on EEZ's on-chain root checks |
+| `H[0]` | Terminal block before any transaction. A Sync block that carries actions holds only protocol transactions and their outbound user transactions, so it has no pure-L2 prefix (`crates/eez-composer/src/composer/compose.rs:1009-1057`) | ✓ Includes the pure-L2 prefix |
 | Intermediate `H[k]` | ✓ Checked through state checkpoints | ✓ Same |
 | Trigger simulation | Not in the proof request | Not in the proof request |
 | Prefix bundles | Full bundle only | Full bundle only |
-| Public-mempool fallback | Falls back to sequential `send_raw_transaction` and continues after a rejected trigger (`crates/eez-l1/src/submitter.rs:277-360`) | ✓ No fallback; fans out to several relays |
-| Historical catch-up | Ends only at empty Sync blocks and is not bound to a slot | ✓ Bound to the observed head's child |
+| Public-mempool fallback | Sends only the `postBatch` through `send_raw_transaction`; triggers are not sent (`crates/eez-l1/src/submitter.rs:366-436`) | ✓ No fallback; fans out to several relays |
+| Historical catch-up | Ends only at empty Sync blocks and is not bound to a slot | Bound to the observed Ethereum head `B`, not to the slot; the bundle still targets the child of `B` |
 | Anchoring policy | ✓ Anchors on every head, one bundle in flight | ✓ Configurable; meets the 15-minute target only if configured to |
-| Validator transport | No TLS or caller authentication | Same; tracked in `PRODUCTION_READINESS_TODO.md` |
+| Validator transport | No TLS or caller authentication | ✓ mTLS with a client allowlist for remote listeners; plaintext only on loopback |
 | Dedicated validator key | Only checked against `SYSTEM_ADDRESS` | Same |
 | Mock verifier | ✓ Test-only | ✓ Test-only |
 
-Both clients ship the same local `ECDSAProofSystem.sol`, which conforms to Appendix D.1.
+Both clients ship a local `ECDSAProofSystem.sol` with the same verification logic, which conforms
+to Appendix D.1.
 
-An in-place upgrade of `rollupX`'s proxied manager keeps its address. The Appendix D.2 candidate
-domain binds the manager by address, so it cannot detect such an upgrade. The `EEZ` upgrade owner
-is a trust holder that Section 12.1 does not list.
+An in-place upgrade of either client's proxied manager keeps its address. The Appendix D.2
+candidate domain binds the manager by address, so it cannot detect such an upgrade. The `rollupX`
+`EEZ` upgrade owner is a trust holder that Section 12.1 does not list.
 
 ## A.10 Derivation and Following
 
 | Rule (Chapter 10) | `eez-rollup0` | `rollupX` |
 |---|---|---|
-| Data source | Calldata (`crates/eez-l1/src/scan.rs:600, 652`) | ✓ Beacon `blobs/{slot}` with a `blob_sidecars` fallback; recomputes KZG commitments and versioned hashes |
-| Only applicable candidates are derived | ✓ Settlement is checked before decoding | Fetches and decodes blobs for every `BatchPosted`. Another rollup's batch, a failed batch, or pruned sidecars stall the follower (`crates/eez-l1/src/blob_source.rs:94`). |
-| Wrapper-routed settlement | Decodes the transaction input as a direct `postAndVerifyBatch` call; a wrapper call is a hard error | Same |
-| Deriving `k` | Reads `ExecutionConsumed`, but sorts applied indices and checks only counts and the final root | Ignores `ExecutionConsumed`; matches `newRoot` values against the claimed chain by position |
-| Per-action cursor, call hash, and `H[k]` checks | No | No |
-| Irreconcilable data | Retries forever; no halt | Logs `settlement_unmatched`, skips the batch, and retries; no halt |
-| Finalized view on reorg | Clamped down to the new cursor | Same; halts also if the reorg crosses the genesis L1 reference |
+| Data source | Calldata or blobs, whichever the post carries. Blob posts read beacon `blobs/{slot}` with a `blob_sidecars` fallback and recompute versioned hashes (`crates/eez-deriver/src/deriver.rs:1199-1211`, `crates/eez-l1/src/blob_source.rs:89-123`). Calldata is the default carrier (`crates/eez-l1/src/config.rs:198-210`). | ✓ Beacon `blobs/{slot}` with a `blob_sidecars` fallback; recomputes KZG commitments and versioned hashes |
+| Only applicable candidates are derived | ✓ Settlement is checked before decoding | Skips a post whose `BatchPosted` does not list Rollup0 (`crates/eez-l1/src/scan.rs:585-591`). Fetches and decodes blobs for every other post, including one that applied no Rollup0 entry. Pruned sidecars stall the follower (`crates/eez-l1/src/blob_source.rs:228-240, 366-373`). |
+| Wrapper-routed settlement | Traces the block and reads each committed `postAndVerifyBatch` call, so a wrapper call is accepted (`crates/eez-l1/src/scan/mod.rs:175-226`). Without a trace endpoint the node stops. | Decodes the transaction input as a `postAndVerifyBatch` call (`crates/eez-l1/src/scan.rs:592-593`). A forwarder that keeps that selector and calldata works; any other wrapper call is a hard error. |
+| Deriving `k` | Reads `ExecutionConsumed`, `L2ExecutionPerformed`, and `EntryExecuted` in log order and maps each to its posted entry (`crates/eez-l1/src/scan/model.rs:634-700`). Replay checks the start root and the final root. | Ignores `ExecutionConsumed`; matches `newRoot` values against the claimed chain by position |
+| Per-action cursor, call hash, and `H[k]` checks | Partly. Each consumption must restate its entry's call hash and roots, and queue slots must move forward. There is no exact `cursor = k - 1` check and no per-action `H[k]` check against replay. | No |
+| Irreconcilable data | A replay that does not match L1 retries forever without halting. Missing blobs at a finalized slot stop the node (`crates/eez-deriver/src/error.rs:68-78`). | Logs `settlement_unmatched`, skips the batch, and retries; no halt |
+| Finalized view on reorg | Clamped down to the new cursor; halts if the reorg goes below the boot seed (`crates/eez-l1/src/l1_canonical_head.rs:191-213`) | Same clamp; rejects a reorg that crosses the genesis L1 reference |
 | Reorg depth | Halts beyond a local 62-block limit | Same |
-| Several settlements in one L1 block | Accepted; safe can be rewritten | Accepted; anchor-only batches dropped in favor of richer siblings |
+| Several settlements in one L1 block | Accepted. A later batch can append to the Sync block that an earlier batch in the same L1 block settled. Safe moves only after the last batch in that L1 block (`crates/eez-deriver/src/deriver.rs:1537-1550`). | Accepted; anchor-only batches dropped in favor of richer siblings |
 | Anchor endpoint | Any block in range whose hash matches | Same |
 | L1 evidence | Logs from RPC, not checked against `receiptsRoot` | Same; recomputes header hashes for the seed source |
-| Live versus catch-up classification | None | ✓ Classified by schedule |
-| Bootstrap | Replays from the deployment block or a local checkpoint | Same. Because blobs are mandatory, a new follower cannot sync history older than the beacon blob retention window (about 18 days). |
+| Live versus catch-up classification | By `blockNumber` only. A `2^64 - 1` post is live and binds its L1 parent and timestamp; only a live post can carry actions (`crates/eez-l1/src/scan/mod.rs:229-266`, `crates/eez-deriver/src/deriver.rs:2029-2036`). No schedule check. | ✓ Mode from `blockNumber`, then checked against the schedule; catch-up candidates cannot carry actions |
+| Bootstrap | By default, syncs from peers to the L1-finalized EEZ root, then derives from L1 (`crates/eez-node-common/src/boot.rs:33-41, 247-255`). `EEZ_SYNC_L1_ONLY` replays from the deployment block or a local checkpoint. | Replays from the deployment block or a local checkpoint. Because blobs are mandatory, a new follower cannot sync history older than the beacon blob retention window (about 18 days). |
 
 Both clients conform on these points: they accept a batch only after observing `L2ExecutionPerformed`
 for Rollup0, check that the first block extends the settled commitment, compare the replayed
@@ -328,10 +359,19 @@ endpoint hash, and advance safe only after replay.
 
 ## A.11 Ingress and Block Distribution
 
-**Unsafe blocks.** `crates/eez-follower/src/unsafe_head.rs` is identical in both clients. With
-`EEZ_SEQUENCER_RPC` set, the follower polls one RPC once per block time, trusts the reported hash,
-and fetches bodies through reth's normal sync. There is no gossip topic, no announcement envelope,
-and no producer signature. Without that variable there is no unsafe view.
+**Unsafe blocks.** The two clients differ. `eez-rollup0` gossips signed heads on the libp2p
+topic `/eez/<chainId>/<rollupId>/heads/0` (`crates/eez-p2p/src/overlay.rs:85-87`). Each envelope
+holds an EIP-712 `SignedHead` with the domain name `EEZ Sequencer`, its signature, and the block
+(`crates/eez-seq-sig/src/head.rs:4-32`, `crates/eez-seq-sig/src/envelope.rs:12-16`). The follower
+accepts heads only from the address in `EEZ_SEQUENCER_ADDRESS` and fetches missing ancestors from
+peers (`crates/eez-follower/src/lib.rs:52-56, 111-117`, `crates/eez-seq-sig/src/envelope.rs:92-96`,
+`crates/eez-follower/src/unsafe_head.rs:130`). This is not the Appendix D.6 announcement envelope.
+Without `EEZ_P2P_LISTEN` and that address there is no unsafe view.
+
+`rollupX` polls. With `EEZ_SEQUENCER_RPC` set, the follower polls one RPC once per block time,
+trusts the reported hash, and fetches bodies through reth's normal sync
+(`crates/eez-follower/src/unsafe_head.rs:94-156`). There is no gossip topic, no announcement
+envelope, and no producer signature. Without that variable there is no unsafe view.
 
 **Transaction ingress.** Both clients run private cross-chain fronts for Ethereum-originated and
 Rollup0-originated synchronous transactions, so the outbound execution deferred to Rollup0.x is
@@ -343,7 +383,7 @@ the specification allows.
   misdirected pure transaction is held and later evicted.
 - `rollupX` classifies with a read-only trace, forwards ordinary transactions to the source chain's
   mempool, and fails closed when tracing is unavailable. It adds `eez_getCrossChainQueueStatus`,
-  `eez_getCrossChainTransaction`, and an L1–L2 correlation RPC.
+  `eez_getCrossChainTransaction`, and L1-L2 correlation RPCs.
 
 **Roles.** Both clients still call the block-production loop the sequencer and use the composer for
 Sync-block contents and settlement. Implementers should follow the protocol roles in Section 2.1.
@@ -353,20 +393,24 @@ Sync-block contents and settlement. Implementers should follow the protocol role
 The two clients cannot interoperate. A chain produced by one cannot be derived or validated by
 the other, for these reasons:
 
-1. **EEZ Core.** Entry layout, event topics, and `publicInputsHash` differ between `9735f53` and
-   `855fe06`.
-2. **`EEZL2`.** The address, ABI, value check, and upgradeability differ.
-3. **DA carrier and payload.** Calldata versus blobs, and different V0 count encodings under the
-   same version byte.
-4. **State transition.** `rollupX` burns protocol balances at each block start, applies 2/50 fees,
-   disables EIP-4788 and requests, derives a non-zero `prevRandao`, and uses a different inbound gas
-   limit and value credit.
-5. **Settlement context.** `blockNumber = 0` versus `2^64 - 1`.
-6. **Action profile.** `rollupX` accepts nested, static, revert-span, failed-lookup, and
+1. **`EEZL2`.** The address and upgradeability differ.
+2. **DA carrier and payload.** Calldata by default versus blobs only, and different V0 count
+   encodings. `rollupX` also writes payload version byte `0x01`.
+3. **State transition.** `rollupX` executes a type-`0x46` L1 history transaction and has extra
+   history and `FeeVault` predeploys. It zeroes the `EEZL2` and `SYSTEM_ADDRESS` balances at the end
+   of each execution group and of each block, applies 2/50 fees, takes `prevRandao` from imported
+   Ethereum headers, and uses a different inbound value credit.
+4. **Settlement context.** `eez-rollup0` uses `2^64 - 1` for posts that carry actions and `0`
+   for others. `rollupX` uses `2^64 - 1` or a concrete Ethereum block number.
+5. **Action profile.** `rollupX` accepts nested, static, revert-span, failed-lookup, and
    L2-origin `tx_data` actions that `eez-rollup0` rejects.
 
-They share the type-`0x76` envelope, `SYSTEM_ADDRESS`, the unsafe-head follower, the proof-system
-contract, the absence of a wrapper and `FEE_COLLECTOR`, and the single-signer validator path.
+Their unsafe-block distribution also differs (A.11).
+
+They share the EEZ Core contract sources (`143d87e` and `84a5b52` are identical in `src/`), the
+type-`0x45` envelope, `SYSTEM_ADDRESS`, the verification logic of their local
+`contracts/src/ECDSAProofSystem.sol`, the absence of a wrapper, a base-fee collector set in
+genesis (optional in `eez-rollup0`, required in `rollupX`), and the M-of-N validator path.
 
 ## A.13 Findings That Affect the Specification Text
 
@@ -376,7 +420,7 @@ here, not changed in the normative chapters.
 - **Skipped anchors.** Section 8.4, Section 12.1, and Rollup0 Appendix E.4 say that EEZ catches a
   stale immediate anchor, continues, and can still replace the action queues. Both pins revert the
   whole `postAndVerifyBatch` when every leading immediate entry fails (`AllImmediateL2TxsFailed`,
-  `core@9735f53:src/EEZ.sol:413`). Both pins also reject an `immediateEntryCount` that leaves the
+  `core@143d87e:src/EEZ.sol:436`). Both pins also reject an `immediateEntryCount` that leaves the
   leading entry in the queue (`ImmediateCountStrandsLeadingL2Tx`). For a V1 anchor-only leading run,
   a stale sibling therefore reverts and replaces no queue. The wrapper is still needed for the
   unsigned counts, V1 shape, blob binding, domain, and one-settlement-per-block rule.
@@ -384,10 +428,12 @@ here, not changed in the normative chapters.
   describes `getTimestampAndBlockHash`, `crossProofSystemInteractions`, `LookupCall`, and
   `transientExecutionEntryCount`/`transientLookupCallCount`. Neither pinned EEZ Core has these.
 - **Sequential consumption.** EEZ Core scans forward and skips non-matching entries. Rollup0's
-  result is unchanged because entries are root-chained, but the normative text describes
-  stop-on-mismatch semantics.
-- **Blob padding.** EEZ Core does not say whether a reader rejects or ignores non-zero padding
-  after `CloseBlobStream`. `rollupX` rejects it. This affects consensus and should be pinned.
+  result is unchanged because entries are root-chained, but the bundled EEZ specification
+  (Section 3.3 and invariant H.3) says the cursor advances only on a match and that there is no
+  search.
+- **Blob padding.** The EEZ Core format text says readers skip the padding after `CloseBlobStream`,
+  but its reference decoder rejects non-zero padding. Both clients reject it. This affects consensus,
+  so Rollup0 should pin one rule.
 - **`bindMsgSenderInPublicInput`.** The specification does not pin this field. It should be
   `false` for permissionless relay, or `true` with the wrapper as the bound sender.
 
@@ -400,22 +446,30 @@ here, not changed in the normative chapters.
 |---|---|---|
 | E.1: genesis EVM state root registered; state roots used in EEZ | Block hashes registered and compared | Same |
 | E.1: follower uses development constants for beneficiary and `extraData` | Taken from the payload; `prevRandao` still zero | Taken from the payload; seed rule differs (A.4) |
-| E.1: payload in calldata | Still true, but now a V0 span inside an EEZ stream | Blobs |
+| E.1: payload in calldata | Still true by default, but now a V0 span inside an EEZ stream; blobs are optional | Blobs |
+| E.1: one configured remote proof signer | M-of-N quorum from the manager threshold; a single configured attester skips the threshold read; no `floor(2M / 3) + 1` check | M-of-N quorum from the manager threshold when `EEZ_PROVERS` is set; without `EEZ_PROVERS`, no threshold is read; no `floor(2M / 3) + 1` check |
+| E.1: no encrypted transport or caller authentication | Still true | mTLS with a client allowlist; plaintext only on loopback |
 | E.1, E.4: validator does not check every terminal variant | Every `H[k]` checked through checkpoints | Same |
-| E.3: signed legacy transaction from a development key, 1 gwei fee, no value credit | Unsigned type `0x76`, zero fee, exact value credit | Same |
-| E.3: fixed 2,000,000 gas | Still true | `min(remaining, cap)` |
-| E.3: EIP-4788 call and Prague requests | Still true | Disabled |
+| E.2: unsafe view by polling one endpoint | Signed-head gossip from one configured signer (A.11) | Still true |
+| E.2: no bootstrap from a finalized EEZ block hash | Syncs from peers to the L1-finalized EEZ root by default (A.10) | Still true |
+| E.3: signed legacy transaction from a development key, 1 gwei fee, no value credit | Unsigned type `0x45`, zero fee, exact value credit | Unsigned type `0x45`, zero fee; credits the sum of every incoming call value in the table (A.6) |
+| E.3: no `sourceHash` or type-`0x45` envelope | Type `0x45` with `sourceHash`; no `version` field, and `sourceHash` does not follow Appendix F | Same |
+| E.3: fixed 2,000,000 gas | `min(remaining, 16,777,216)` | Same |
+| E.3: EIP-4788 call and Prague requests | Disabled | Disabled |
 | E.3: no L2 blob ban | Ban enforced | Ban enforced |
-| E.3: ABI pinned to `6fcc90b6` | Pinned to `9735f53` | Pinned to `855fe06` |
+| E.3: ABI pinned to `6fcc90b6` | Pinned to `143d87e` | Gitlink pinned to `84a5b52`; selector-lock comment still names `e84c2b6` (A.2) |
+| E.3, E.4: only successful inbound actions | Still true | Failed lookups supported, not terminal (A.7) |
 | E.4: scanner matches the root chain by position | Uses `ExecutionConsumed` queue slots | Still true |
 | E.4: EEZ silently skips a failing immediate anchor | Partly stale (A.13) | Partly stale (A.13) |
-| E.4: public-mempool fallback | Still true | Removed |
-| E.5: `blockNumber = 0` | Still true | `2^64 - 1` with two-field `customData` |
-| E.5: `prevRandao` zero | Still true | Non-zero, anchor-driven |
+| E.4: public-mempool fallback | Narrowed: only the settlement transaction is sent | Removed |
+| E.5: `blockNumber = 0` | `2^64 - 1` with two-field `customData` for posts that carry actions; `0` for others | `2^64 - 1` with two-field `customData`, or a concrete Ethereum block number |
+| E.5: validator does not bind the first parent to canonical settlement | Partly: posts that carry actions bind the Ethereum parent hash and timestamp. The stateless backend does not bind the parent settlement; the stateful backend checks it against its L1-derived safe block | Partly: binds the Ethereum parent hash and timestamp, or a historical block hash; the parent settlement is left to EEZ's on-chain root check |
+| E.5: `prevRandao` zero | Still true | `mix_hash` of the newest L1 block imported by the latest history transaction; blocks without one keep the parent seed (A.4) |
 | E.6: 2/8 fee parameters | Still true | 2/50 |
-| E.6: base fee burned | Still true | Still true |
+| E.6: base fee burned | Credited to the genesis `feeCollector`; burned if the field is absent | Credited to the required genesis `feeCollector` |
 
-Other Appendix E statements still hold for both clients.
+Other Appendix E statements still hold for `eez-rollup0`. For `rollupX`, Sections A.4 to A.11 give
+the current status.
 
 ---
 
