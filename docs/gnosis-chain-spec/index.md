@@ -55,13 +55,18 @@ The EEZ version of Gnosis Chain continues from a designated canonical block of t
 Chain. It does not start from an empty state. The fork configuration identifies that block by
 number and hash and defines the first block governed by this specification.
 
-The first EEZ-era block uses the Ethereum slot timestamp `S0` from the fork configuration, not
-`parent.timestamp + 2`. It is a Sync position. Later blocks follow Rollup0's timestamp rule.
-Block positions count from the first EEZ-era block, not from genesis block `0`: block `n` is a
-Sync position when `n - N` is a multiple of 6, where `N` is the first EEZ-era block number.
+The first EEZ-era block has timestamp `FORK_TIMESTAMP`, not `parent.timestamp + 2`.
+`FORK_TIMESTAMP mod 60` MUST be 35, the only second of a minute that starts both a Gnosis Chain
+slot and an Ethereum slot. `FORK_TIMESTAMP mod 240` SHOULD be 155. The position at
+`FORK_TIMESTAMP` is a Sync position. If the sequencer cannot produce a block for it, that position
+is missed and the first EEZ-era block has timestamp `FORK_TIMESTAMP + 2`. Later blocks follow
+Rollup0's timestamp rule. Block positions count from `FORK_TIMESTAMP`, not from genesis block
+`0`: a block with timestamp `t` is a Sync position when `t - FORK_TIMESTAMP` is a multiple of 12.
 
-Gnosis Chain installs the `EEZL2` predeploy in the first EEZ-era block, not at genesis, with the
-values from the fork configuration.
+The fork does not install `EEZL2`. An ordinary transaction deploys it on Gnosis Chain before the
+fork, at the counterfactual address `EEZL2_ADDRESS`. The state of the fork block MUST contain its
+code at that address. Gnosis Chain uses `EEZL2_ADDRESS` in place of Rollup0's `EEZL2` predeploy
+address.
 
 Gnosis Chain keeps xDAI as its native currency. The fork preserves the existing account state,
 including all native xDAI balances. Rollup0's empty native-balance genesis rule does not apply.
@@ -115,8 +120,8 @@ independent of Gnosis Chain's pre-fork blob schedule.
     delivery and withdrawal cannot launch until these rules and contracts are complete.
 
 !!! note "FORK PARAMETERS"
-    The exact Gnosis Chain fork block, first EEZ-era block, `S0`, and `EEZL2` predeploy values are
-    selected in the final network configuration.
+    The exact Gnosis Chain fork block, first EEZ-era block, `FORK_TIMESTAMP`, and `EEZL2_ADDRESS`
+    are selected in the final network configuration.
 
 ## Block authorization
 
