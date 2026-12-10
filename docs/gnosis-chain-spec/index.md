@@ -51,15 +51,24 @@ pay no execution fee unless a later Gnosis Chain specification explicitly replac
 
 ## Fork transition
 
-The EEZ version of Gnosis Chain continues from a designated canonical block of the existing Gnosis
-Chain. It does not start from an empty state. The fork configuration identifies that block by
-number and hash and defines the first block governed by this specification.
+The EEZ version of Gnosis Chain continues from a block of the existing Gnosis Chain, the fork
+block `F`. It does not start from an empty state. The first EEZ-era block is the child of `F` and
+the first block governed by this specification.
+
+The fork configuration fixes the fork timestamp `FORK_TIMESTAMP`. It does not identify `F` by
+number or hash. At `FORK_TIMESTAMP` the authorized sequencer takes the head of its canonical Gnosis
+Chain as `F` and builds the first EEZ-era block on it. The sequencer designates `F` by registering
+`hash(F)` as the initial Gnosis Chain commitment in EEZ on Ethereum.
+
+`F` is not required to be finalized by the Gnosis Beacon Chain when the sequencer selects it. `F`
+and any ancestors that the Gnosis Beacon Chain has not finalized become final when the Ethereum
+block that contains the registration is finalized.
 
 Gnosis Chain keeps xDAI as its native currency. The fork preserves the existing account state,
 including all native xDAI balances. Rollup0's empty native-balance genesis rule does not apply.
 
-The initial RANDAO value is copied directly from the `prevRandao` in the designated finalized
-Gnosis Chain fork block. After the transition, Gnosis Chain follows Rollup0's interval rule: every
+The initial RANDAO value is copied directly from the `prevRandao` of `F`, the designated Gnosis
+Chain fork block. After the transition, Gnosis Chain follows Rollup0's interval rule: every
 interval copies `prevRandao` from the latest canonical Ethereum execution block strictly before
 the interval's starting Sync timestamp, independently of anchor inclusion.
 
@@ -107,8 +116,9 @@ independent of Gnosis Chain's pre-fork blob schedule.
     delivery and withdrawal cannot launch until these rules and contracts are complete.
 
 !!! note "FORK PARAMETERS"
-    The exact Gnosis Chain fork block and first EEZ-era block are selected in the final network
-    configuration.
+    `FORK_TIMESTAMP` is selected in the final network configuration. The fork block `F` and the
+    first EEZ-era block are not configuration values: the sequencer selects `F` at `FORK_TIMESTAMP`
+    and designates it through the EEZ registration.
 
 ## Block authorization
 
